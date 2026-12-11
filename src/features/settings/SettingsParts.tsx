@@ -71,6 +71,7 @@ export function Segmented<T extends string>({
               "bg-[var(--app-accent)] text-[var(--app-accent-fg)]",
           )}
           style={{ borderRadius: "var(--app-radius)" }}
+          aria-pressed={value === id}
           onClick={() => onChange(id)}
         >
           {label}

@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS environments (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     private_file TEXT,
+    archived_path TEXT,
     archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
     FOREIGN KEY (collection_id) REFERENCES collections(id) ON DELETE CASCADE
 );
@@ -83,6 +84,7 @@ CREATE TABLE IF NOT EXISTS variables (
     current_value TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
     sensitive INTEGER NOT NULL DEFAULT 0,
+    required_secret INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     CHECK (
@@ -122,7 +124,8 @@ CREATE TABLE IF NOT EXISTS repository_links (
     root TEXT NOT NULL UNIQUE,
     manifest_id TEXT NOT NULL,
     issue TEXT,
-    watch_stamp TEXT
+    watch_stamp TEXT,
+    pending_changes TEXT
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS repository_files (
@@ -159,6 +162,7 @@ CREATE TABLE IF NOT EXISTS repository_variables (
     local INTEGER NOT NULL,
     shared_value TEXT,
     required_secret INTEGER NOT NULL,
+    local_required INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (collection_id, scope_id, key)
 ) WITHOUT ROWID;
 

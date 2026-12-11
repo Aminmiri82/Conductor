@@ -70,7 +70,7 @@ pub(crate) fn read_profile(
                 (SELECT COUNT(*) FROM variables
                  WHERE scope = 'environment' AND environment_id = environments.id)
               + (SELECT COUNT(*) FROM repository_variables
-                 WHERE collection_id = environments.collection_id AND scope_id = environments.id)
+                 WHERE collection_id = environments.collection_id AND scope_id = environments.id), private_file IS NOT NULL
          FROM environments WHERE collection_id = ? AND archived = 0 ORDER BY created_at, name",
     )?;
     for row in statement.query_map(params![collection_id], |row| {
@@ -78,6 +78,7 @@ pub(crate) fn read_profile(
             id: row.get(0)?,
             name: row.get(1)?,
             variable_count: row.get(2)?,
+            private: row.get(3)?,
         })
     })? {
         environments.push(row?);

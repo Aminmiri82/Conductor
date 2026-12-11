@@ -7,7 +7,7 @@ export function VariableOrigin({ origin }: Pick<VariableEntry, "origin">) {
   }
   return (
     <span className="text-[11px] text-[var(--app-dim)]">
-      {origin === "shared" ? "Shared" : "Local"}
+      {origin === "shared" ? "Public" : "Private"}
     </span>
   );
 }

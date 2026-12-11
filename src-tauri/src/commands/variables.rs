@@ -28,6 +28,7 @@ pub(crate) struct VariableContext {
 
 #[derive(Debug)]
 struct StoredValue {
+    priority: u8,
     value: Option<String>,
     sensitive: bool,
     private_repository_value: bool,
@@ -59,6 +60,7 @@ impl VariableContext {
                     (
                         key.to_string(),
                         StoredValue {
+                            priority: 0,
                             value: Some(value.to_string()),
                             sensitive,
                             private_repository_value: false,
@@ -76,11 +78,46 @@ impl VariableContext {
             .is_some_and(|stored| stored.private_repository_value)
     }
 
+    pub(crate) fn target(
+        &self,
+        key: &str,
+        collection: &str,
+        environment: Option<&str>,
+    ) -> Option<VariableTarget> {
+        Some(match self.values.get(key)?.priority {
+            0 => VariableTarget::Global,
+            1 => VariableTarget::Collection {
+                collection_id: collection.into(),
+            },
+            _ => VariableTarget::Environment {
+                environment_id: environment?.into(),
+            },
+        })
+    }
+
     /// Whether the value is one the user marked secret. Dynamic variables
     /// are not.
     pub(crate) fn is_sensitive(&self, key: &str) -> bool {
         self.values.get(key).is_some_and(|stored| stored.sensitive)
     }
+}
+
+/// Onboarding needs counts by scope, never the values themselves.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn missing_repository_values(
+    collection_id: String,
+    state: State<'_, AppState>,
+) -> Result<std::collections::BTreeMap<String, u32>, CommandError> {
+    Ok(state.database.with_read_connection(|connection| {
+        let mut statement = connection.prepare(
+            "SELECT scope_id, COUNT(*) FROM repository_variables
+             WHERE collection_id = ?1 AND (required_secret OR local_required) AND (NOT enabled OR coalesce(value, '') = '')
+             GROUP BY scope_id"
+        )?;
+        let rows = statement.query_map([collection_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    })?)
 }
 
 #[tauri::command(async)]
@@ -232,8 +269,8 @@ fn copy_environment(
     }
     tx.execute(
         "INSERT INTO variables
-         (scope, environment_id, key, current_value, enabled, sensitive, created_at, updated_at)
-         SELECT 'environment', ?, key, current_value, enabled, sensitive, ?, ?
+         (scope, environment_id, key, current_value, enabled, sensitive, required_secret, created_at, updated_at)
+         SELECT 'environment', ?, key, current_value, enabled, sensitive, required_secret, ?, ?
          FROM variables WHERE scope = 'environment' AND environment_id = ?",
         params![new_id, now, now, source_id],
     )?;
@@ -605,12 +642,13 @@ pub(crate) fn load_variable_context(
     }
     let mut values = HashMap::new();
     let mut statement = connection.prepare_cached(
-        "SELECT key, current_value, sensitive, private_repository_value
+        "SELECT key, current_value, sensitive, private_repository_value, priority
          FROM (
-             SELECT key, current_value, sensitive, 0 AS private_repository_value,
+             SELECT key, CASE WHEN enabled AND (NOT required_secret OR current_value != '') THEN current_value END AS current_value,
+                    sensitive, 0 AS private_repository_value,
                     CASE scope WHEN 'global' THEN 0 WHEN 'collection' THEN 1 ELSE 2 END AS priority
              FROM variables
-             WHERE enabled = 1
+             WHERE (enabled OR required_secret)
                AND (
                    scope = 'global'
                    OR (scope = 'collection' AND collection_id = ?1)
@@ -618,11 +656,11 @@ pub(crate) fn load_variable_context(
                )
              UNION ALL
              SELECT key,
-                    CASE WHEN enabled AND (NOT required_secret OR value != '') THEN value END,
+                    CASE WHEN enabled AND (NOT (required_secret OR local_required) OR value != '') THEN value END,
                     sensitive, local OR required_secret,
                     CASE WHEN scope_id = ?1 THEN 1 ELSE 2 END
              FROM repository_variables
-             WHERE collection_id = ?1 AND scope_id IN (?1, ?2) AND (enabled OR required_secret)
+             WHERE collection_id = ?1 AND scope_id IN (?1, ?2) AND (enabled OR required_secret OR local_required)
          )
          ORDER BY priority, key",
     )?;
@@ -635,6 +673,7 @@ pub(crate) fn load_variable_context(
                 value: row.get(1)?,
                 sensitive: row.get(2)?,
                 private_repository_value: row.get(3)?,
+                priority: row.get(4)?,
             },
         );
     }

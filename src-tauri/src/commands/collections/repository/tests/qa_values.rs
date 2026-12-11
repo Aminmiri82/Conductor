@@ -700,3 +700,29 @@ fn send_notices_the_first_environment_override_before_focus_refresh() {
     refresh_private_for_send(&mut db, &cid, Some(&env)).unwrap();
     assert_eq!(private_token(&db, &env).as_deref(), Some("new"));
 }
+
+#[test]
+fn presentation_changes_do_not_invalidate_review_or_change_the_published_value() {
+    let root = Scratch::new();
+    let mut db = test_connection();
+    let cid = connect(&mut db, &root.0, true, None).unwrap().collection_id;
+    let target = values::target(&db, &VariableTarget::Collection { collection_id: cid })
+        .unwrap()
+        .unwrap();
+    let data = root.0.join(".conductor");
+    let file = data.join(values::LOCAL);
+    fs::write(&file, br#"{"host":"fixture"}"#).unwrap();
+    let preview = values::preview_share(&db, &target, "host").unwrap();
+    fs::write(&file, br#"{"host":{"value":"fixture","sensitive":true}}"#).unwrap();
+    values::edit_shared(
+        &db,
+        &target,
+        "host",
+        SharedVariableChange::MakeShared { preview },
+    )
+    .unwrap();
+    let published: serde_json::Value =
+        serde_json::from_slice(&fs::read(data.join(values::COLLECTION)).unwrap()).unwrap();
+    assert_eq!(published["host"], "fixture");
+    assert!(!file.exists());
+}

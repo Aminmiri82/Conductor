@@ -65,6 +65,7 @@ fn import_file(state: &AppState, path: &Path) -> Result<ImportedCollection, Comm
         .with_connection(|connection| store_collection(connection, &collection, &now))?;
     Ok(state.database.with_read_connection(|connection| {
         Ok(ImportedCollection {
+            environment_id_map: Default::default(),
             collections: read_collections(connection)?,
             tree: read_tree(connection, &collection_id)?,
             collection_id,

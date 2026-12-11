@@ -10,6 +10,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import type { VariableTarget } from "@/features/types";
+import { useVariableMasks } from "./variableMasks";
+import { requireVariableSave } from "./autosave";
 import { api } from "@/lib/tauri";
 
 export function SharedVariableDialog({
@@ -23,17 +25,19 @@ export function SharedVariableDialog({
   variableKey?: string;
   localValue?: string;
   onClose: () => void;
-  prepare?: () => Promise<void>;
+  prepare: () => Promise<boolean>;
 }) {
+  const { isMasked } = useVariableMasks();
+  const [revealed, setRevealed] = useState(false);
   const declaring = variableKey === undefined;
   const promoting = localValue !== undefined;
   const [preview, setPreview] = useState<SharePreview>();
   const [confirmed, setConfirmed] = useState(false);
   const title = promoting
-    ? "Make shared"
+    ? "Make public"
     : declaring
       ? "Declare required secret"
-      : "Edit shared value";
+      : "Edit public value";
   const [previous, setPrevious] = useState<string>();
   const [text, setText] = useState("");
   const [error, setError] = useState<string>();
@@ -44,7 +48,7 @@ export function SharedVariableDialog({
     let open = true;
     async function load(key: string) {
       if (localValue !== undefined) {
-        await prepare?.();
+        await requireVariableSave(prepare);
         if (!open) return;
         const result = await api.previewVariableShare(target, key);
         if (!open) return;
@@ -70,9 +74,11 @@ export function SharedVariableDialog({
     };
   }, [target, variableKey, localValue, prepare]);
 
-  const needsConfirmation = preview?.required || preview?.sensitive;
+  const masked =
+    variableKey !== undefined &&
+    isMasked(target, variableKey, preview?.sensitive ?? false);
   const ready = promoting
-    ? preview && (!needsConfirmation || confirmed)
+    ? preview && confirmed
     : declaring
       ? Boolean(text.trim())
       : previous !== undefined;
@@ -90,7 +96,7 @@ export function SharedVariableDialog({
     setSaving(true);
     setError(undefined);
     try {
-      if (!promoting) await prepare?.();
+      if (!promoting) await requireVariableSave(prepare);
       const refresh = await api.saveSharedVariable(
         target,
         variableKey ?? text,
@@ -118,14 +124,14 @@ export function SharedVariableDialog({
           <DialogDescription>
             {promoting ? (
               <>
-                Make <strong>{variableKey}</strong> the shared default for this{" "}
+                Make <strong>{variableKey}</strong> the public default for this{" "}
                 {target.scope}. Anyone with repository access can read it once
                 committed. This removes your local override.
               </>
             ) : declaring ? (
               "The repository stores the name. Each teammate sets their value locally."
             ) : (
-              `Change the shared default for ${variableKey} in the repository.`
+              `Change the public default for ${variableKey} in the repository.`
             )}
           </DialogDescription>
         </DialogHeader>
@@ -146,7 +152,7 @@ export function SharedVariableDialog({
                   </code>
                 </div>
                 {preview.previous !== null && (
-                  <p>This replaces the existing shared default.</p>
+                  <p>This replaces the existing public default.</p>
                 )}
                 {!preview.enabled && (
                   <p>Sharing enables this value for everyone.</p>
@@ -154,35 +160,46 @@ export function SharedVariableDialog({
                 <div className="space-y-1">
                   <p className="text-muted-foreground">Value to share</p>
                   <pre className="max-h-32 overflow-auto rounded-md border bg-muted/40 p-2 whitespace-pre-wrap select-text">
-                    {preview.value || "(empty string)"}
+                    {masked && !revealed
+                      ? "••••••"
+                      : preview.value || "(empty string)"}
                   </pre>
+                  {masked && (
+                    <Button
+                      variant="outline"
+                      type="button"
+                      size="sm"
+                      onClick={() => setRevealed(!revealed)}
+                    >
+                      {revealed ? "Hide value" : "Reveal value"}
+                    </Button>
+                  )}
                 </div>
-                {needsConfirmation && (
-                  <label className="flex items-start gap-2">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 accent-[var(--app-accent)]"
-                      checked={confirmed}
-                      onChange={(event) => setConfirmed(event.target.checked)}
-                    />
-                    {preview.required
-                      ? "Remove the required secret declaration. I confirm this value is safe to share."
-                      : "This value is marked secret. I confirm it is safe to share."}
-                  </label>
-                )}
+                <label className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 accent-[var(--app-accent)]"
+                    checked={confirmed}
+                    onChange={(event) => setConfirmed(event.target.checked)}
+                  />
+                  {preview.required
+                    ? "Remove the required secret declaration. I confirm this value is safe to share."
+                    : "I confirm this value can be made public in the repository."}
+                </label>
               </div>
             ) : (
               !error && (
                 <p role="status" className="text-xs">
-                  Checking repository credentials…
+                  Checking the saved value…
                 </p>
               )
             )
           ) : (
             <label className="grid gap-1.5 text-xs">
-              {declaring ? "Secret key" : "Shared value"}
+              {declaring ? "Secret key" : "Public value"}
               <Input
                 value={text}
+                type={masked && !revealed ? "password" : "text"}
                 disabled={saving}
                 readOnly={!declaring && previous === undefined}
                 onChange={(event) => setText(event.target.value)}
@@ -205,10 +222,10 @@ export function SharedVariableDialog({
             </Button>
             <Button type="submit" disabled={!ready || saving}>
               {promoting
-                ? "Make shared"
+                ? "Make public"
                 : declaring
                   ? "Declare"
-                  : "Save shared value"}
+                  : "Save public value"}
             </Button>
           </div>
         </form>

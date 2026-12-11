@@ -35,7 +35,7 @@ const SCHEMA: &str = "https://schema.getpostman.com/json/collection/v2.1.0/colle
 /// Asks where to save the collection, offering "<collection>.postman_collection.json",
 /// and writes it there. With `include_environments`, each active environment
 /// goes next to it as "<file stem> - <environment>.postman_environment.json",
-/// replacing a file of that name. Returns the written file's name, or `None`
+/// replacing a file of that name. Returns the filename and number of environment files, or `None`
 /// when the user cancels.
 #[tauri::command(async)]
 #[specta::specta]
@@ -44,7 +44,7 @@ pub fn export_postman_collection(
     include_environments: bool,
     window: tauri::Window,
     state: State<'_, AppState>,
-) -> Result<Option<String>, CommandError> {
+) -> Result<Option<(String, u32)>, CommandError> {
     let name: String = state.database.with_read_connection(|connection| {
         Ok(connection.query_row(
             "SELECT name FROM collections WHERE id = ?",
@@ -62,12 +62,13 @@ pub fn export_postman_collection(
         return Ok(None);
     };
     let path = picked.into_path().map_err(CommandError::msg)?;
-    export_file(&state, &collection_id, &path, include_environments)?;
-    Ok(Some(
+    let count = export_file(&state, &collection_id, &path, include_environments)?;
+    Ok(Some((
         path.file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default(),
-    ))
+        count,
+    )))
 }
 
 fn export_file(
@@ -75,7 +76,7 @@ fn export_file(
     collection_id: &str,
     path: &Path,
     include_environments: bool,
-) -> Result<(), CommandError> {
+) -> Result<u32, CommandError> {
     let (collection, environments) = state.database.with_read_connection(|connection| {
         let collection = read_collection(connection, collection_id)?;
         let environments = if include_environments {
@@ -91,7 +92,7 @@ fn export_file(
     for (file_name, environment) in environment_files(&export_stem(path), &environments) {
         write_json(&directory.join(file_name), environment)?;
     }
-    Ok(())
+    Ok(environments.len() as u32)
 }
 
 /// The chosen file's name without `.postman_collection.json`, or else
@@ -1016,7 +1017,7 @@ mod tests {
             .join("Shop - Archived.postman_environment.json")
             .exists();
         std::fs::remove_dir_all(&directory).unwrap();
-        result.unwrap();
+        assert_eq!(result.unwrap(), 1);
 
         let active: Value = serde_json::from_slice(&active.unwrap()).unwrap();
         assert_eq!(
@@ -1057,7 +1058,10 @@ mod tests {
                 "collectionToken",
                 "fixture-source-token",
             );
-            let preview = repository::publish_preview(connection, &source).unwrap();
+            let mut preview = repository::publish_preview(connection, &source).unwrap();
+            preview[1].private_environment = false;
+            preview[1].shared_keys.insert("host".into());
+            preview[1].secret_keys.insert("token".into());
             let linked = repository::connect(connection, &root, true, Some((&source, &preview)))
                 .unwrap();
             std::fs::write(
@@ -1088,7 +1092,7 @@ mod tests {
         let collection = std::fs::read_to_string(collection);
         let environment = include_environments.then(|| std::fs::read_to_string(environment));
         std::fs::remove_dir_all(directory).unwrap();
-        result.unwrap();
+        assert_eq!(result.unwrap(), u32::from(include_environments));
         (collection.unwrap(), environment.map(Result::unwrap))
     }
 

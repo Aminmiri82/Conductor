@@ -74,5 +74,6 @@ export const api = {
   getSharedVariable: commands.getSharedVariable,
   saveSharedVariable: commands.saveSharedVariable,
   listVariables: commands.listVariables,
+  missingRepositoryValues: commands.missingRepositoryValues,
   applyVariableChanges: commands.applyVariableChanges,
 };

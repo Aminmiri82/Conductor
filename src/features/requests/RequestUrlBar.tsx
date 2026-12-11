@@ -50,7 +50,7 @@ export function RequestUrlBar({
   sending,
   saving,
   saveBlocked,
-  requestRemoved,
+  executionBlocked,
   dirty,
   unresolvedKeys,
   variableValues,
@@ -63,7 +63,7 @@ export function RequestUrlBar({
   sending: boolean;
   saving: boolean;
   saveBlocked: boolean;
-  requestRemoved: boolean;
+  executionBlocked: boolean;
   dirty: boolean;
   unresolvedKeys: string[];
   variableValues: VariableValues;
@@ -79,7 +79,8 @@ export function RequestUrlBar({
   return (
     <div className="flex min-w-0 items-center gap-2">
       <Input
-        className="h-8 w-52 border-[var(--app-line)] bg-transparent text-sm font-semibold shadow-none focus-visible:ring-[var(--app-accent)]"
+        aria-label="Request name"
+        className="h-8 w-[clamp(72px,16vw,208px)] min-w-0 border-[var(--app-line)] bg-transparent text-sm font-semibold shadow-none focus-visible:ring-[var(--app-accent)]"
         value={request.name}
         onChange={(event) => onChange({ name: event.target.value })}
       />
@@ -88,6 +89,7 @@ export function RequestUrlBar({
         onValueChange={(method) => onChange({ method })}
       >
         <SelectTrigger
+          aria-label="Request method"
           className="method-field app-mono h-8 w-[104px] border text-xs font-bold"
           data-method={request.method}
         >
@@ -117,6 +119,7 @@ export function RequestUrlBar({
             : "border-[var(--app-line)] text-[var(--app-dim)]"
         }`}
         style={{ borderRadius: "var(--app-radius)" }}
+        aria-label="Save request"
         onClick={onSave}
         title={saving ? "Saving request" : dirty ? "Unsaved changes" : "Saved"}
         disabled={saving || saveBlocked}
@@ -127,7 +130,7 @@ export function RequestUrlBar({
         <Button
           className="h-8 gap-1.5 bg-[var(--app-accent)] px-3 text-xs font-bold uppercase tracking-[0.04em] text-[var(--app-accent-fg)] hover:bg-[var(--app-accent)]/90"
           onClick={onSend}
-          disabled={sending || requestRemoved}
+          disabled={sending || executionBlocked}
           style={{
             borderRadius: "var(--app-radius) 0 0 var(--app-radius)",
           }}
@@ -135,7 +138,7 @@ export function RequestUrlBar({
           <SendHorizontal className="size-3.5" />
           {sending ? "Sending" : "Send"}
         </Button>
-        <SendMenu onCopyCurl={onCopyCurl} requestRemoved={requestRemoved} />
+        <SendMenu onCopyCurl={onCopyCurl} executionBlocked={executionBlocked} />
       </div>
     </div>
   );
@@ -143,10 +146,10 @@ export function RequestUrlBar({
 
 function SendMenu({
   onCopyCurl,
-  requestRemoved,
+  executionBlocked,
 }: {
   onCopyCurl: (includeValues: boolean) => Promise<boolean>;
-  requestRemoved: boolean;
+  executionBlocked: boolean;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -157,7 +160,7 @@ function SendMenu({
   }, [copied]);
 
   const copy = (includeValues: boolean) => {
-    if (requestRemoved && includeValues) return;
+    if (executionBlocked && includeValues) return;
     void onCopyCurl(includeValues).then(setCopied);
   };
 
@@ -191,7 +194,7 @@ function SendMenu({
         </DropdownMenuItem>
         <DropdownMenuItem
           className="flex-col items-start gap-0"
-          disabled={requestRemoved}
+          disabled={executionBlocked}
           onSelect={() => copy(true)}
         >
           Copy as cURL with values

@@ -10,6 +10,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/tauri";
+import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
+import { requireVariableSave } from "@/features/variables/autosave";
+import { reviewedEnvironmentValues } from "@/features/variables/variableChanges";
+import { useVariableMasks } from "@/features/variables/variableMasks";
 import { Segmented } from "./SettingsParts";
 
 export type EnvironmentDialogMode =
@@ -28,43 +32,41 @@ export function EnvironmentDialog({
   mode: EnvironmentDialogMode;
   collectionId: string;
   variables: VariableEntry[];
-  prepare: () => Promise<void>;
+  prepare: () => Promise<boolean>;
   onSaved: (id: string) => Promise<void>;
   onClose: () => void;
 }) {
   const [name, setName] = useState(
     mode.kind === "copy" ? mode.source.name + " copy" : "",
   );
-  const [visibility, setVisibility] = useState<"private" | "shared">("private");
+  const [visibility, setVisibility] = useState<"private" | "public">("private");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [selected, setSelected] = useState(new Set<string>());
+  const [selected, setSelected] = useState(new Map<string, VariableEntry>());
+  const { isMasked } = useVariableMasks();
   const sharing = mode.kind === "share";
   const copying = mode.kind === "copy";
   const local = visibility === "private";
   const eligible = variables.filter((v) => v.key.trim());
+  const reviewed = reviewedEnvironmentValues(selected, eligible);
   async function submit() {
-    if (saving) return;
+    if (saving || !reviewed) return;
     setSaving(true);
     setError("");
     try {
-      await prepare();
+      await requireVariableSave(prepare);
       const label = name.trim();
       let id: string;
       if (mode.kind === "share") {
-        id = await api.privateEnvironment({
+        id = await changePrivateEnvironment({
           kind: "share",
           environmentId: mode.source.id,
           name: mode.source.name,
-          values: Object.fromEntries(
-            eligible
-              .filter((v) => selected.has(v.key))
-              .map((v) => [v.key, v.value]),
-          ),
+          values: reviewed,
         });
       } else if (mode.kind === "copy") {
         id = local
-          ? await api.privateEnvironment({
+          ? await changePrivateEnvironment({
               kind: "copy",
               environmentId: mode.source.id,
               name: label,
@@ -72,7 +74,7 @@ export function EnvironmentDialog({
           : await api.duplicateEnvironment(mode.source.id, label);
       } else {
         id = local
-          ? await api.privateEnvironment({
+          ? await changePrivateEnvironment({
               kind: "create",
               collectionId,
               name: label,
@@ -97,14 +99,14 @@ export function EnvironmentDialog({
         <DialogHeader>
           <DialogTitle>
             {sharing
-              ? `Make “${mode.source.name}” shared`
+              ? `Make “${mode.source.name}” public`
               : copying
                 ? "Duplicate environment"
                 : "New environment"}
           </DialogTitle>
           <DialogDescription>
             {sharing
-              ? "The environment name and checked values will be visible in Git. Other values stay local."
+              ? "The environment name and checked values will be visible in Git. Other values stay private."
               : copying
                 ? "Choose a name for the copy. The original stays unchanged."
                 : "Choose where this environment belongs."}
@@ -116,7 +118,7 @@ export function EnvironmentDialog({
               value={visibility}
               options={[
                 ["private", "Private"],
-                ["shared", "Shared"],
+                ["public", "Public"],
               ]}
               onChange={setVisibility}
             />
@@ -138,10 +140,11 @@ export function EnvironmentDialog({
                 >
                   <input
                     type="checkbox"
+                    disabled={saving}
                     checked={selected.has(v.key)}
                     onChange={(event) => {
-                      const next = new Set(selected);
-                      if (event.target.checked) next.add(v.key);
+                      const next = new Map(selected);
+                      if (event.target.checked) next.set(v.key, v);
                       else next.delete(v.key);
                       setSelected(next);
                     }}
@@ -149,7 +152,13 @@ export function EnvironmentDialog({
                   <span className="min-w-0 break-all">
                     {v.key}
                     <span className="block text-[var(--app-dim)]">
-                      {v.sensitive ? "••••••" : v.value}
+                      {isMasked(
+                        { scope: "environment", environmentId: mode.source.id },
+                        v.key,
+                        v.sensitive,
+                      )
+                        ? "••••••"
+                        : v.value}
                       {!v.enabled && " (disabled)"}
                     </span>
                   </span>
@@ -173,10 +182,24 @@ export function EnvironmentDialog({
                 {local
                   ? "The name and all values stay in a Git-ignored .local.json file."
                   : copying
-                    ? "Shared defaults and required keys go in Git. Your overrides stay local."
-                    : "The name goes in Git. Values stay local until you share them."}
+                    ? "Public defaults and required keys go in Git. Your overrides stay private."
+                    : "The name goes in Git. Values stay private until you publish them."}
               </p>
             </>
+          )}
+          {!reviewed && (
+            <div role="alert" className="text-xs text-destructive">
+              A checked value changed. Review the current values before
+              publishing.
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setSelected(new Map())}
+              >
+                Clear selection
+              </Button>
+            </div>
           )}
           {error ? (
             <p role="alert" className="text-xs break-words text-destructive">
@@ -194,21 +217,33 @@ export function EnvironmentDialog({
             </Button>
             <Button
               type="submit"
-              disabled={saving || (!sharing && !name.trim())}
+              disabled={saving || !reviewed || (!sharing && !name.trim())}
             >
               {sharing
-                ? "Make shared"
+                ? "Make public"
                 : copying
                   ? local
                     ? "Create private copy"
-                    : "Create shared copy"
+                    : "Create public copy"
                   : local
                     ? "Create private environment"
-                    : "Create shared environment"}
+                    : "Create public environment"}
             </Button>
           </div>
         </form>
       </DialogContent>
     </Dialog>
   );
+}
+
+// A file operation can partially complete before an error. Process queued
+// changes in either case so the UI shows what actually reached disk.
+export async function changePrivateEnvironment(
+  action: Parameters<typeof api.privateEnvironment>[0],
+) {
+  try {
+    return await api.privateEnvironment(action);
+  } finally {
+    await useWorkspaceStore.getState().refreshRepositories();
+  }
 }

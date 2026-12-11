@@ -2,6 +2,7 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import {
   type ChangeEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -10,15 +11,12 @@ import {
 import {
   Copy,
   Ellipsis,
-  Eye,
-  EyeOff,
   Lock,
   LockOpen,
   Pencil,
   Plus,
   Power,
   Trash2,
-  Undo2,
   Upload,
 } from "lucide-react";
 import { CellInput, Row, TableFrame } from "@/components/EditableTable";
@@ -40,6 +38,7 @@ import {
 } from "@/components/ui/select";
 import {
   EnvironmentDialog,
+  changePrivateEnvironment,
   type EnvironmentDialogMode,
 } from "./EnvironmentDialog";
 import { api } from "@/lib/tauri";
@@ -51,10 +50,11 @@ import type {
 } from "@/features/types";
 import {
   createAutosaver,
-  registerVariableAutosave,
+  trackVariableAutosave,
+  requireVariableSave,
   VARIABLE_AUTOSAVE,
 } from "@/features/variables/autosave";
-import { SaveState, type SaveStatus } from "@/features/variables/SaveState";
+import { SaveState } from "@/features/variables/SaveState";
 import {
   diffVariables,
   duplicateKeys,
@@ -62,6 +62,12 @@ import {
 } from "@/features/variables/variableChanges";
 import { useSaveVariables } from "@/features/variables/useSaveVariables";
 import { SharedVariableDialog } from "@/features/variables/SharedVariableDialog";
+import { MaskButton } from "@/features/variables/MaskButton";
+import { useVariableMasks } from "@/features/variables/variableMasks";
+import {
+  VariableActions,
+  type PublicEdit,
+} from "@/features/variables/VariableActions";
 import { VariableOrigin } from "@/features/variables/VariableOrigin";
 import {
   useActiveEnvironment,
@@ -76,7 +82,7 @@ import {
 } from "./SettingsParts";
 
 const columns = "grid-cols-[minmax(0,.8fr)_minmax(0,1.4fr)_108px]";
-const linkedColumns = "grid-cols-[minmax(0,.8fr)_minmax(0,1.4fr)_202px]";
+const linkedColumns = "grid-cols-[minmax(0,.8fr)_minmax(0,1.4fr)_136px]";
 
 // Row actions stay out of the way until the row is hovered or focused.
 const onRowHover =
@@ -99,13 +105,16 @@ type Session = {
   saved: VariableEntry[];
   rows: VariableEntry[];
   needsReload: boolean;
+  autosaver: ReturnType<typeof createAutosaver>;
 };
 
 type Renaming = { environmentId: string; at: "title" | "drawer" };
 
 export function VariablesPane({
   activeCollectionId,
+  initialTarget,
 }: {
+  initialTarget?: VariableTarget;
   activeCollectionId?: string;
 }) {
   const collections = useWorkspaceStore((state) => state.collections);
@@ -118,7 +127,8 @@ export function VariablesPane({
     (state) => state.importEnvironment,
   );
   const [scope, setScope] = useState<VariableScope>(
-    activeCollectionId || collections[0] ? "environment" : "global",
+    initialTarget?.scope ??
+      (activeCollectionId || collections[0] ? "environment" : "global"),
   );
   const [pickedCollectionId, setPickedCollectionId] =
     useState(activeCollectionId);
@@ -131,7 +141,9 @@ export function VariablesPane({
   const environments = allEnvironments.filter(
     (environment) => environment.collectionId === selectedCollectionId,
   );
-  const [pickedEnvironmentId, setPickedEnvironmentId] = useState("");
+  const [pickedEnvironmentId, setPickedEnvironmentId] = useState(
+    initialTarget?.scope === "environment" ? initialTarget.environmentId : "",
+  );
   // Viewing an environment here does not make it active. When the pick is
   // gone (another collection, or deleted), show the collection's active
   // environment, or its first one.
@@ -161,13 +173,15 @@ export function VariablesPane({
       : undefined,
   );
   const [variables, setVariables] = useState<VariableEntry[]>([]);
-  const [status, setStatus] = useState<SaveStatus>("idle");
-  const { save: saveVariables, error: saveError } = useSaveVariables();
-  const [sharedEdit, setSharedEdit] = useState<{
-    localValue?: string;
-    target: VariableTarget;
-    key?: string;
-  }>();
+  const {
+    status,
+    setStatus,
+    save: saveVariables,
+    error: saveError,
+  } = useSaveVariables();
+  const { isMasked, setMasked } = useVariableMasks();
+  const [sharedEdit, setSharedEdit] = useState<PublicEdit>();
+  const focusRequired = useRef(Boolean(initialTarget));
   const session = useRef<Session | null>(null);
   // The row whose key field takes focus after the next render: a row just
   // added or duplicated, or the one that takes a deleted row's place.
@@ -175,19 +189,17 @@ export function VariablesPane({
   const addAfterMenu = useRef(false);
   // The environment being renamed, in the heading or in its drawer row.
   const [renaming, setRenaming] = useState<Renaming | null>(null);
-  const [revealed, setRevealed] = useState<Record<number, boolean>>({});
   const environmentInputRef = useRef<HTMLInputElement>(null);
 
   async function persist(current: Session) {
     // Rust rejects a table with a key twice; the rows show the clash and the
     // save waits until it is resolved.
-    if (duplicateKeys(current.rows).size) return;
+    if (duplicateKeys(current.rows).size) return false;
     const rows = current.rows;
     const changes = diffVariables(current.saved, rows);
     const isShown = () => session.current === current;
     if (changes.upserts.length || changes.deletes.length) {
       const sent = normalizeVariables(rows);
-      if (isShown()) setStatus("saving");
       const updatedKeys = new Set(changes.upserts.map((row) => row.key));
       const baseline = current.repositoryBacked
         ? current.saved.filter((row) => updatedKeys.has(row.key))
@@ -195,8 +207,7 @@ export function VariablesPane({
       const result = await saveVariables([
         { target: current.target, ...changes, baseline },
       ]);
-      if (isShown()) setStatus(result ? "saved" : "failed");
-      if (!result) return;
+      if (!result) return false;
       current.saved = sent;
       current.needsReload ||= result.needsReload;
     }
@@ -208,20 +219,14 @@ export function VariablesPane({
       current.saved = loaded;
       current.rows = [...loaded, ...rows.filter((row) => !row.key.trim())];
       setVariables(current.rows);
-      setRevealed({});
     } catch (error) {
       if (isShown()) useWorkspaceStore.getState().setError(error);
     }
   }
 
-  const [autosaver] = useState(() =>
-    createAutosaver(async () => {
-      if (session.current) await persist(session.current);
-    }, VARIABLE_AUTOSAVE),
-  );
-  useEffect(
-    () => registerVariableAutosave(() => autosaver.flush()),
-    [autosaver],
+  const flush = useCallback(
+    () => session.current?.autosaver.flush() ?? Promise.resolve(true),
+    [],
   );
 
   // Null until the scope has the collection or environment it needs.
@@ -241,42 +246,35 @@ export function VariablesPane({
     let mounted = true;
     session.current = null;
     setStatus("idle");
-    const show = (rows: VariableEntry[]) => {
-      if (target)
-        session.current = {
+    setVariables([]);
+    if (!target) return;
+    let stop: (() => void) | undefined;
+    api.listVariables(target).then(
+      (rows) => {
+        if (!mounted) return;
+        const current: Session = {
           target,
           repositoryBacked,
           saved: rows,
           rows,
           needsReload: false,
+          autosaver: createAutosaver(() => persist(current), VARIABLE_AUTOSAVE),
         };
-      setVariables(rows);
-      setRevealed({});
-    };
-    if (!target) {
-      show([]);
-    } else {
-      api.listVariables(target).then(
-        (items) => {
-          if (mounted) show(items);
-        },
-        (error) => {
-          if (!mounted) return;
-          setVariables([]);
-          useWorkspaceStore.getState().setError(error);
-        },
-      );
-    }
+        session.current = current;
+        stop = trackVariableAutosave(current.autosaver);
+        setVariables(rows);
+      },
+      (error) => {
+        if (mounted) useWorkspaceStore.getState().setError(error);
+      },
+    );
     return () => {
       mounted = false;
-      // Leaving this target (or the pane): save what is still waiting.
-      autosaver.cancel();
-      const leaving = session.current;
-      if (leaving?.target === target) void persist(leaving);
+      stop?.();
     };
-    // persist only reads refs and stable setters.
+    // persist reads only the captured session, refs and stable setters.
     // oxlint-disable-next-line react/exhaustive-deps
-  }, [target, autosaver, repositoryBacked]);
+  }, [target, repositoryBacked, setStatus]);
 
   useEffect(() => {
     if (repositoryVersion === undefined) return;
@@ -284,7 +282,7 @@ export function VariablesPane({
     if (!current || current.target !== target) return;
     let mounted = true;
     async function reload() {
-      await autosaver.flush();
+      await requireVariableSave(flush);
       if (!mounted || !current) return;
       const { upserts, deletes } = diffVariables(current.saved, current.rows);
       if (upserts.length || deletes.length) return;
@@ -296,7 +294,6 @@ export function VariablesPane({
       current.rows = rows;
       current.saved = rows;
       setVariables(rows);
-      setRevealed({});
     }
     void reload().catch((error) => {
       if (mounted) useWorkspaceStore.getState().setError(error);
@@ -304,14 +301,14 @@ export function VariablesPane({
     return () => {
       mounted = false;
     };
-  }, [autosaver, repositoryVersion, target]);
+  }, [flush, repositoryVersion, target]);
 
   function edit(rows: VariableEntry[], when: "typing" | "now") {
     setVariables(rows);
     if (!session.current) return;
     session.current.rows = rows;
-    if (when === "now") void autosaver.flush();
-    else autosaver.schedule();
+    if (when === "now") void flush();
+    else session.current.autosaver.schedule();
   }
 
   function updateVariable(
@@ -325,22 +322,6 @@ export function VariablesPane({
         i === index ? { ...variable, ...patch } : variable,
       ),
       when,
-    );
-  }
-
-  // Reveal state is kept by row index, so it moves with rows that shift.
-  function shiftRevealed(from: number, by: 1 | -1) {
-    setRevealed((current) =>
-      Object.fromEntries(
-        Object.entries(current)
-          .filter(([key]) => by === 1 || Number(key) !== from)
-          .map(([key, value]) => [
-            Number(key) >= from && !(by === -1 && Number(key) === from)
-              ? String(Number(key) + by)
-              : key,
-            value,
-          ]),
-      ),
     );
   }
 
@@ -360,7 +341,6 @@ export function VariablesPane({
       rows.filter((_, i) => i !== index),
       "now",
     );
-    shiftRevealed(index, -1);
   }
 
   // The copy keeps the key, so it shows as a clash until it is renamed; its
@@ -383,7 +363,6 @@ export function VariablesPane({
       ],
       "typing",
     );
-    shiftRevealed(index + 1, 1);
   }
 
   function addVariable() {
@@ -397,6 +376,13 @@ export function VariablesPane({
   }
 
   useEffect(() => {
+    if (focusRequired.current && variables.length) {
+      focusRequired.current = false;
+      document
+        .querySelector<HTMLInputElement>("input[data-missing-secret]")
+        ?.focus();
+      return;
+    }
     const index = focusRow.current;
     if (index === null) return;
     focusRow.current = null;
@@ -434,8 +420,10 @@ export function VariablesPane({
       }
     },
   };
+  const dialogOpen = useRef(false);
   const shortcutsRef = useRef(shortcuts);
   useEffect(() => {
+    dialogOpen.current = Boolean(dialog || sharedEdit);
     shortcutsRef.current = shortcuts;
   });
   useEffect(() => {
@@ -447,13 +435,13 @@ export function VariablesPane({
     const listeners = claims.map(([name, action]) => {
       const listener = (event: Event) => {
         event.preventDefault();
-        shortcutsRef.current[action]();
+        if (!dialogOpen.current) shortcutsRef.current[action]();
       };
       window.addEventListener(name, listener);
       return () => window.removeEventListener(name, listener);
     });
     function onKeyDown(event: KeyboardEvent) {
-      if (!(event.metaKey || event.ctrlKey)) return;
+      if (dialogOpen.current || !(event.metaKey || event.ctrlKey)) return;
       const key = event.key.toLowerCase();
       // ⌘⇧D is not a menu shortcut, so it arrives here rather than through
       // hotkeys.ts.
@@ -503,7 +491,12 @@ export function VariablesPane({
     const current = environments.find((e) => e.id === environmentId)?.name;
     if (!name || name === current) return;
     try {
-      await api.renameEnvironment(environmentId, name);
+      try {
+        await api.renameEnvironment(environmentId, name);
+      } finally {
+        if (environments.find((row) => row.id === environmentId)?.privateFile)
+          await useWorkspaceStore.getState().refreshRepositories();
+      }
       await loadEnvironments();
     } catch (error) {
       useWorkspaceStore.getState().setError(error);
@@ -547,9 +540,9 @@ export function VariablesPane({
         ))
       )
         return;
-      await autosaver.flush();
+      await requireVariableSave(flush);
       await showEnvironment(
-        await api.privateEnvironment({
+        await changePrivateEnvironment({
           kind: "move",
           environmentId: selectedEnvironment.id,
         }),
@@ -570,7 +563,7 @@ export function VariablesPane({
     }
     try {
       // The copy must include edits still waiting to save.
-      await autosaver.flush();
+      await requireVariableSave(flush);
       const environmentId = await api.duplicateEnvironment(
         selectedEnvironmentId,
       );
@@ -606,8 +599,12 @@ export function VariablesPane({
     );
     if (!confirmed) return;
     try {
-      await autosaver.flush();
-      await api.deleteEnvironment(deletedId);
+      await requireVariableSave(flush);
+      try {
+        await api.deleteEnvironment(deletedId);
+      } finally {
+        if (file) await useWorkspaceStore.getState().refreshRepositories();
+      }
       await loadEnvironments();
       // Deleting the active environment leaves the collection with none
       // active rather than activating another one.
@@ -639,11 +636,15 @@ export function VariablesPane({
     <TableFrame className="bg-[var(--app-panel)]">
       <div
         // Leaving the table saves at once rather than after the pause.
-        onBlur={() => void autosaver.flush()}
+        onBlur={() => void flush()}
       >
         {variables.map((variable, index) => {
           const duplicate = duplicates.has(variable.key.trim());
-          const masked = variable.sensitive && !revealed[index];
+          const masked = isMasked(
+            target,
+            variable.key.trim(),
+            variable.sensitive,
+          );
           const missingSecret = variable.origin === "missingSecret";
           const unfilled = missingSecret && !variable.value;
           return (
@@ -659,6 +660,7 @@ export function VariablesPane({
                   duplicate && "text-destructive",
                 )}
                 value={variable.key}
+                aria-label={`Variable key ${index + 1}`}
                 placeholder="Key"
                 title={duplicate ? "This key is used twice" : undefined}
                 readOnly={variable.presentation?.fixedKey}
@@ -673,6 +675,7 @@ export function VariablesPane({
                     !variable.enabled && "text-[var(--app-dim)] line-through",
                     variable.origin && "h-6",
                   )}
+                  data-missing-secret={unfilled || undefined}
                   type={masked ? "password" : "text"}
                   value={variable.value}
                   aria-label={
@@ -682,7 +685,7 @@ export function VariablesPane({
                     missingSecret
                       ? "Enter required secret"
                       : repositoryBacked
-                        ? "Local value"
+                        ? "Private value"
                         : "Value"
                   }
                   onChange={(event) =>
@@ -703,44 +706,13 @@ export function VariablesPane({
                 ) : null}
               </div>
               <div className="flex items-center justify-end gap-0.5 pr-1">
-                {variable.sensitive && !unfilled ? (
-                  <RowAction
-                    className={onRowHover}
-                    onClick={() =>
-                      setRevealed((current) => ({
-                        ...current,
-                        [index]: !current[index],
-                      }))
-                    }
-                    title={revealed[index] ? "Hide value" : "Reveal value"}
-                  >
-                    {revealed[index] ? <EyeOff /> : <Eye />}
-                  </RowAction>
-                ) : null}
-                {variable.requiredSecret ? null : (
-                  <RowAction
-                    className={cn(
-                      variable.sensitive
-                        ? "text-[var(--app-accent)] hover:text-[var(--app-accent)]"
-                        : onRowHover,
-                      variable.sensitive && !variable.enabled && "opacity-50",
-                    )}
-                    onClick={() =>
-                      updateVariable(
-                        index,
-                        { sensitive: !variable.sensitive },
-                        "now",
-                      )
-                    }
-                    title={
-                      variable.sensitive
-                        ? "Secret. Click to unmark"
-                        : "Mark as secret"
-                    }
-                  >
-                    {variable.sensitive ? <Lock /> : <LockOpen />}
-                  </RowAction>
-                )}
+                <MaskButton
+                  name={variable.key.trim()}
+                  masked={masked}
+                  onChange={(masked) =>
+                    setMasked(target, variable.key.trim(), masked)
+                  }
+                />
                 {unfilled ? null : (
                   <RowAction
                     className={
@@ -757,67 +729,20 @@ export function VariablesPane({
                     }
                     title={
                       variable.enabled
-                        ? "Disable variable"
-                        : "Disabled. Click to enable"
+                        ? `Disable ${variable.key}`
+                        : `Enable ${variable.key}`
                     }
                   >
                     <Power />
                   </RowAction>
                 )}
-                {repositoryBacked &&
-                !privateFile &&
-                (variable.origin === "local" || missingSecret) &&
-                !duplicate &&
-                variable.key.trim() ? (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    className="text-[11px] text-[var(--app-dim)]"
-                    onClick={() =>
-                      setSharedEdit({
-                        target,
-                        key: variable.key.trim(),
-                        localValue: variable.value,
-                      })
-                    }
-                  >
-                    Make shared
-                  </Button>
-                ) : null}
-                {repositoryBacked && variable.presentation?.editShared ? (
-                  <RowAction
-                    className={onRowHover}
-                    onClick={() => setSharedEdit({ target, key: variable.key })}
-                    title="Edit shared value"
-                  >
-                    <Pencil />
-                  </RowAction>
-                ) : null}
-                {repositoryBacked &&
-                variable.presentation?.removal === "useShared" ? (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    title="Use shared value"
-                    aria-label="Use shared value"
-                    className="size-6 text-[var(--app-dim)]"
-                    onClick={() => removeVariable(index)}
-                  >
-                    <Undo2 className="size-3.5" />
-                  </Button>
-                ) : variable.presentation?.removal !== "none" && !unfilled ? (
-                  <RowAction
-                    className={cn(onRowHover, "hover:text-destructive")}
-                    onClick={() => removeVariable(index)}
-                    title={
-                      variable.presentation
-                        ? "Remove local value (⌘⌫)"
-                        : "Remove variable (⌘⌫)"
-                    }
-                  >
-                    <Trash2 />
-                  </RowAction>
-                ) : null}
+                <VariableActions
+                  variable={variable}
+                  target={target}
+                  privateEnvironment={Boolean(privateFile) || duplicate}
+                  onEdit={setSharedEdit}
+                  onRemove={() => removeVariable(index)}
+                />
               </div>
             </Row>
           );
@@ -835,7 +760,7 @@ export function VariablesPane({
     <div>
       <SectionTitle
         title="Variables"
-        sub="Each collection has its own environments. Environment variables override collection variables, which override globals."
+        sub="Environment overrides collection, then globals. Masking only changes what you see on this device."
       />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Segmented
@@ -869,7 +794,7 @@ export function VariablesPane({
           <SaveState
             status={status}
             duplicate={[...duplicates][0]}
-            onRetry={() => void autosaver.flush()}
+            onRetry={() => void flush()}
           />
           <input
             ref={environmentInputRef}
@@ -887,6 +812,10 @@ export function VariablesPane({
       ) : null}
       {repositoryBacked && target ? (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-[var(--app-dim)]">
+          <span className="min-w-0 break-all">
+            {privateFile ? "Private" : "Public"} · Edits save privately to{" "}
+            <code>{localFile}</code>
+          </span>
           {!privateFile ? (
             <Button
               variant="ghost"
@@ -896,9 +825,7 @@ export function VariablesPane({
               <Lock className="size-3.5" />
               Declare required secret
             </Button>
-          ) : (
-            <span>Private environment</span>
-          )}
+          ) : null}
         </div>
       ) : null}
       {dialog ? (
@@ -906,7 +833,7 @@ export function VariablesPane({
           mode={dialog}
           collectionId={selectedCollectionId}
           variables={variables}
-          prepare={autosaver.flush}
+          prepare={flush}
           onClose={() => setDialog(undefined)}
           onSaved={(id) => showEnvironment(id, dialog.kind === "share")}
         />
@@ -916,7 +843,7 @@ export function VariablesPane({
           target={sharedEdit.target}
           variableKey={sharedEdit.key}
           localValue={sharedEdit.localValue}
-          prepare={autosaver.flush}
+          prepare={flush}
           onClose={() => setSharedEdit(undefined)}
         />
       ) : null}
@@ -1053,7 +980,7 @@ export function VariablesPane({
                             }
                           >
                             <LockOpen />
-                            Make shared…
+                            Make public…
                           </DropdownMenuItem>
                         ) : (
                           <DropdownMenuItem

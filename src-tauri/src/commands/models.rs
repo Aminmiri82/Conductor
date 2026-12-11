@@ -16,6 +16,7 @@ pub struct CollectionSummary {
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryLink {
+    pub using_cache: bool,
     pub root: String,
     pub issue: Option<String>,
 }
@@ -27,7 +28,28 @@ pub struct RepositoryPublishScope {
     pub name: String,
     pub shared_keys: BTreeSet<String>,
     pub secret_keys: BTreeSet<String>,
-    pub local_by_default: BTreeSet<String>,
+    pub path: String,
+    pub private_environment: bool,
+    pub enabled_keys: BTreeSet<String>,
+    pub disabled_keys: BTreeSet<String>,
+    pub credential_keys: BTreeSet<String>,
+    pub confirmed_credentials: bool,
+    pub revision: String,
+}
+
+#[derive(Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RepositoryOpen {
+    Open,
+    Create,
+    Link {
+        source: String,
+        preview: Vec<RepositoryPublishScope>,
+    },
+    Copy {
+        source: String,
+        preview: Vec<RepositoryPublishScope>,
+    },
 }
 
 /// A collection with what it holds, for the settings page. Kept apart from
@@ -76,6 +98,7 @@ pub struct MethodCount {
 #[derive(Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct EnvironmentVariableCount {
+    pub private: bool,
     pub id: String,
     pub name: String,
     pub variable_count: u32,
@@ -93,6 +116,9 @@ pub struct FolderSize {
 #[derive(Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportedCollection {
+    /// Source IDs mapped to their new checkout or local equivalents.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub environment_id_map: BTreeMap<String, String>,
     pub collection_id: String,
     pub collections: Vec<CollectionSummary>,
     pub tree: Vec<CollectionNode>,
@@ -287,7 +313,7 @@ pub struct RequestDetail {
 /// Which set of variables a command reads or writes. The ids it holds are the
 /// only way to name a collection or environment, so a scope without its id
 /// cannot be expressed.
-#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "scope", rename_all = "lowercase")]
 pub enum VariableTarget {
     Global,
@@ -390,6 +416,8 @@ pub struct SharePreview {
 #[derive(Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedRequestPreview {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub variable_targets: BTreeMap<String, VariableTarget>,
     /// From the request's folders and collection in the database, so it
     /// follows moves without reloading the request.
     pub inherited_auth: Option<AuthConfig>,

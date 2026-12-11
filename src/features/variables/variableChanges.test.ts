@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { VariableEntry, VariableTarget } from "@/features/types";
 import {
   applyRequestVariableChanges,
+  reviewedEnvironmentValues,
   diffVariables,
   duplicateKeys,
   requestVariableChanges,
@@ -28,13 +29,13 @@ describe("settings table changes", () => {
     const loaded = [entry("a", "1"), entry("b", "2"), entry("c", "3")];
     const current = [
       entry("a", "1"),
-      { ...entry("b", "2"), sensitive: true },
+      { ...entry("b", "2"), enabled: false },
       entry(" d ", "4"),
       entry("  ", "ignored"),
     ];
 
     expect(diffVariables(loaded, current)).toEqual({
-      upserts: [{ ...entry("b", "2"), sensitive: true }, entry("d", "4")],
+      upserts: [{ ...entry("b", "2"), enabled: false }, entry("d", "4")],
       deletes: ["c"],
     });
   });
@@ -184,5 +185,73 @@ describe("request variables tab changes", () => {
       collection: [entry("other", "x")],
       environment: [],
     });
+  });
+});
+
+it("rejects a masked environment value replaced after the user checked it for publication", () => {
+  const reviewed = { ...entry("token", "A"), sensitive: true };
+  const selected = new Map([[reviewed.key, reviewed]]);
+  expect(
+    reviewedEnvironmentValues(selected, [{ ...reviewed, value: "B" }]),
+  ).toBeUndefined();
+  expect(reviewedEnvironmentValues(selected, [reviewed])).toEqual({
+    token: "A",
+  });
+});
+
+it("keeps a collection edit on its original scope when a refresh exposes a global fallback", () => {
+  const stored = {
+    environment: [],
+    collection: [entry("host", "team")],
+    global: [entry("host", "global")],
+  };
+  const [before] = requestVariableRows(["host"], stored, false);
+  const pending = new Map([["host", { ...before, value: "mine" }]]);
+  const [after] = requestVariableRows(
+    ["host"],
+    { ...stored, collection: [] },
+    false,
+    pending,
+  );
+  expect(after).toMatchObject({
+    scope: "collection",
+    originalScope: "collection",
+    value: "mine",
+  });
+});
+
+it("keeps the private override and reset action visible after saving a value", () => {
+  const variable = {
+    ...entry("host", "mine"),
+    origin: "local" as const,
+    presentation: {
+      fixedKey: true,
+      editShared: true,
+      removal: "useShared" as const,
+    },
+  };
+  const stored = { environment: [], collection: [variable], global: [] };
+  const [before] = requestVariableRows(["host"], stored, false);
+  const updated = applyRequestVariableChanges(
+    stored,
+    [{ ...before, value: "new" }],
+    [],
+  );
+  expect(updated.collection).toEqual([{ ...variable, value: "new" }]);
+});
+
+it("a masking change alone does not invalidate a private environment publication", () => {
+  const variable = entry("host", "demo");
+  const selected = new Map([[variable.key, variable]]);
+  expect(
+    reviewedEnvironmentValues(selected, [{ ...variable, sensitive: true }]),
+  ).toEqual({ host: "demo" });
+});
+
+it("does not turn a display-only mask change on a public value into a private override", () => {
+  const value = { ...entry("region", "west"), origin: "shared" as const };
+  expect(diffVariables([value], [{ ...value, sensitive: true }])).toEqual({
+    upserts: [],
+    deletes: [],
   });
 });

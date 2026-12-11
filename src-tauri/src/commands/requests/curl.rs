@@ -32,13 +32,22 @@ fn render_curl(
     include_values: bool,
     state: &AppState,
 ) -> Result<String, CommandError> {
-    let purpose = if include_values {
-        RequestPurpose::CurlWithValues
-    } else {
-        RequestPurpose::CurlTemplate
-    };
+    if include_values {
+        let (variables, resolved) = super::resolve_for_use(
+            state,
+            request,
+            environment_id,
+            RequestPurpose::CurlWithValues,
+        )?;
+        return format_curl(request, resolved, &variables);
+    }
     let (variables, inherited_auth) = state.database.with_read_connection(|connection| {
-        request_context(connection, request, environment_id, purpose)
+        request_context(
+            connection,
+            request,
+            environment_id,
+            RequestPurpose::CurlTemplate,
+        )
     })?;
     to_curl(request, inherited_auth, &variables)
 }
@@ -49,6 +58,14 @@ pub(super) fn to_curl(
     variables: &VariableContext,
 ) -> Result<String, CommandError> {
     let resolved = resolver::resolve_request_with_context(request, inherited_auth, variables);
+    format_curl(request, resolved, variables)
+}
+
+fn format_curl(
+    request: &RequestDetail,
+    resolved: resolver::ResolvedRequest,
+    variables: &VariableContext,
+) -> Result<String, CommandError> {
     let resolve = |text: &str| resolver::resolve_text(text, variables).0;
 
     let mut query = resolved
@@ -344,6 +361,41 @@ mod tests {
             to_curl(&request, None, &VariableContext::nothing()).unwrap(),
             "curl 'https://api.test/<$guid>'"
         );
+    }
+
+    #[test]
+    fn repository_transition_curl_rejects_a_broken_local_file_and_uses_repaired_values() {
+        use crate::commands::collections::repository;
+        use std::fs;
+        let app = TestApp::new();
+        let root = std::env::temp_dir().join(format!("conductor-curl-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let path = root.join(".conductor/variables/collection/collection.local.json");
+        let request = app.seed(|db| {
+            let linked = repository::connect(db, &root, true, None).unwrap();
+            fs::write(&path, br#"{"token":"old"}"#).unwrap();
+            repository::refresh_all(db).unwrap();
+            let id = fixtures::request(db, &linked.collection_id, None).request_id;
+            RequestDetail {
+                id,
+                collection_id: linked.collection_id,
+                method: "GET".into(),
+                url: "https://api.test/{{token}}".into(),
+                repository_revision: Some("opened".into()),
+                ..Default::default()
+            }
+        });
+        fs::write(&path, b"{").unwrap();
+        app.seed(|db| repository::refresh_all(db).unwrap());
+        let broken = render_curl(&request, None, true, &app.state);
+        let template = render_curl(&request, None, false, &app.state).unwrap();
+        fs::write(&path, br#"{"token":"rotated"}"#).unwrap();
+        let repaired = render_curl(&request, None, true, &app.state).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert!(matches!(broken, Err(error) if error.to_string().contains("local.json")));
+        assert!(template.contains("<token>"));
+        assert!(repaired.contains("rotated"));
     }
 
     #[test]

@@ -1,8 +1,8 @@
-use super::super::{read_link, refresh_locked, Changes, Watch};
+use super::super::{read_link, refresh_locked, Changes, Delivery, Watch};
 use super::*;
 use crate::commands::models::PrivateEnvironmentAction as Action;
 
-fn id(cid: &str, path: &str) -> String {
+pub(in super::super) fn id(cid: &str, path: &str) -> String {
     format!("{cid}/private/{path}")
 }
 
@@ -185,7 +185,7 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
                 .get(&key)
                 .map(LocalValue::fields)
                 .unwrap_or(("", true, true));
-            entries.insert(key, LocalValue::new(value.into(), enabled, true));
+            entries.insert(key, LocalValue::required(value.into(), enabled));
         }
         match action {
             Action::Copy { name, .. } => {
@@ -208,7 +208,13 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
             _ => return Err(input("Choose a private environment.")),
         }
     };
-    let (_, watch) = refresh_locked(connection, cid, &link, Watch::read(root))?;
+    let (_, watch) = refresh_locked(
+        connection,
+        cid,
+        &link,
+        Watch::read(root),
+        Delivery::Deferred,
+    )?;
     let result = shared_id.unwrap_or_else(|| id(cid, &file));
     if watch.is_none()
         || (!deleting

@@ -9,7 +9,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { GitBranch, Import, Plus } from "lucide-react";
+import { openSettings } from "@/features/shell/openSettings";
+import { collectionLabel } from "./storageLocation";
+import { GitBranch, Import, Plus, RefreshCw } from "lucide-react";
 import { api } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
 import {
@@ -65,6 +67,7 @@ export function CollectionSidebar() {
   )?.repository;
   const openRepository = useWorkspaceStore((state) => state.openRepository);
   const relinkRepository = useWorkspaceStore((state) => state.relinkRepository);
+  const refreshing = useWorkspaceStore((state) => state.refreshingRepositories);
   const refreshRepositories = useWorkspaceStore(
     (state) => state.refreshRepositories,
   );
@@ -263,7 +266,7 @@ export function CollectionSidebar() {
       if (relinkCollectionId) {
         await relinkRepository(relinkCollectionId, root);
       } else if (await api.inspectRepository(root)) {
-        await openRepository(root, false, null);
+        await openRepository(root, { kind: "open" });
       } else {
         setRepositoryToCreate(root);
       }
@@ -322,7 +325,10 @@ export function CollectionSidebar() {
             value={activeCollectionId}
             onValueChange={(value) => void selectCollection(value)}
           >
-            <SelectTrigger className="h-8 min-w-0 flex-1 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs">
+            <SelectTrigger
+              aria-label="Active collection"
+              className="h-8 min-w-0 flex-1 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs"
+            >
               <SelectValue placeholder="No collection" />
             </SelectTrigger>
             <SelectContent>
@@ -334,7 +340,7 @@ export function CollectionSidebar() {
                       aria-label="Repository collection"
                     />
                   ) : null}
-                  {collection.name}
+                  {collectionLabel(collection, collections)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -345,7 +351,8 @@ export function CollectionSidebar() {
                 variant="ghost"
                 size="icon"
                 className="size-8 shrink-0 text-[var(--app-dim)]"
-                title="Add"
+                title="Collection actions"
+                aria-label="Collection actions"
               >
                 <Plus className="size-4" />
               </Button>
@@ -381,6 +388,13 @@ export function CollectionSidebar() {
               <DropdownMenuItem onSelect={() => void pickRepository()}>
                 Open from repository…
               </DropdownMenuItem>
+              {activeCollectionId && (
+                <DropdownMenuItem
+                  onSelect={() => openSettings({ tab: "collections" })}
+                >
+                  {repository ? "Manage storage…" : "Link to repository…"}
+                </DropdownMenuItem>
+              )}
               {repository && activeCollectionId ? (
                 <>
                   <DropdownMenuItem onSelect={() => void refreshRepositories()}>
@@ -389,7 +403,7 @@ export function CollectionSidebar() {
                   <DropdownMenuItem
                     onSelect={() => void pickRepository(activeCollectionId)}
                   >
-                    Relink repository…
+                    Locate repository…
                   </DropdownMenuItem>
                 </>
               ) : null}
@@ -398,13 +412,40 @@ export function CollectionSidebar() {
         </div>
         {repository ? (
           <div className="space-y-1">
-            <p
-              aria-label={`Repository path ${repository.root}`}
-              className="truncate text-xs text-[var(--app-dim)]"
-              title={repository.root}
-            >
-              {repository.root}
-            </p>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                className="min-w-0 flex-1 truncate text-left text-xs text-[var(--app-dim)] hover:text-[var(--app-text)]"
+                title={repository.root}
+                onClick={() => openSettings({ tab: "collections" })}
+                aria-label={`Manage storage at ${repository.root}`}
+              >
+                <span className="block truncate">{repository.root}</span>
+                <span
+                  role="status"
+                  className={repository.issue ? "text-amber-300" : undefined}
+                >
+                  {refreshing
+                    ? "Refreshing…"
+                    : repository.usingCache
+                      ? "Using last loaded version"
+                      : repository.issue
+                        ? "Needs attention"
+                        : "Up to date"}
+                </span>
+              </button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7 shrink-0"
+                disabled={refreshing}
+                title="Refresh repository"
+                aria-label="Refresh repository"
+                onClick={() => void refreshRepositories()}
+              >
+                <RefreshCw className="size-3.5" />
+              </Button>
+            </div>
             {repository.issue ? (
               <details className="text-xs text-amber-200">
                 <summary
@@ -416,15 +457,24 @@ export function CollectionSidebar() {
                 <p className="app-scroll max-h-28 overflow-auto py-1 wrap-break-word whitespace-pre-line">
                   {repository.issue}
                 </p>
-                {activeCollectionId ? (
+                {repository.usingCache && activeCollectionId ? (
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => void pickRepository(activeCollectionId)}
                   >
-                    Relink repository…
+                    Locate repository…
                   </Button>
-                ) : null}
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={refreshing}
+                    onClick={() => void refreshRepositories()}
+                  >
+                    Retry after fixing files
+                  </Button>
+                )}
               </details>
             ) : null}
           </div>

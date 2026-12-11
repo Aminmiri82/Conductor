@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/select";
 import {
   useActiveEnvironment,
+  useUnavailableEnvironment,
   useWorkspaceStore,
 } from "@/features/workspace/workspaceStore";
 
@@ -23,6 +24,7 @@ export function AppTopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
     (environment) => environment.collectionId === activeCollectionId,
   );
   const activeEnvironmentId = useActiveEnvironment(activeCollectionId)?.id;
+  const unavailable = useUnavailableEnvironment(activeCollectionId);
   const selectEnvironment = useWorkspaceStore(
     (state) => state.selectEnvironment,
   );
@@ -46,7 +48,9 @@ export function AppTopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
       </div>
       <div className="flex-1" />
       <Select
-        value={activeEnvironmentId ?? "__none__"}
+        value={
+          unavailable ? "__missing__" : (activeEnvironmentId ?? "__none__")
+        }
         onValueChange={(value) => {
           if (!activeCollectionId) return;
           void selectEnvironment(
@@ -56,15 +60,27 @@ export function AppTopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
         }}
         disabled={!activeCollectionId}
       >
-        <SelectTrigger className="h-8 w-48 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs">
+        <SelectTrigger
+          aria-label="Active environment"
+          className="h-8 w-52 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs"
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
+          {unavailable && (
+            <SelectItem disabled value="__missing__">
+              Environment unavailable
+            </SelectItem>
+          )}
           <SelectItem value="__none__">No environment</SelectItem>
           {environments.map((environment) => (
             <SelectItem key={environment.id} value={environment.id}>
               {environment.name}
-              {environment.privateFile ? " · Private" : ""}
+              {environment.privateFile
+                ? " · Private"
+                : environment.sharedFile
+                  ? " · Public"
+                  : ""}
             </SelectItem>
           ))}
         </SelectContent>

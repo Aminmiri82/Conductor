@@ -74,15 +74,18 @@ export function Row({
 }
 
 export function CheckboxCell({
+  label,
   checked,
   onChange,
 }: {
+  label?: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
 }) {
   return (
     <input
       type="checkbox"
+      aria-label={label}
       className="mx-auto size-3 accent-[var(--app-accent)]"
       checked={checked}
       onChange={(event) => onChange(event.target.checked)}
@@ -118,6 +121,7 @@ export function RemoveButton({
       className={cn("size-7 text-[var(--app-dim)]", className)}
       onClick={onClick}
       title={title}
+      aria-label={title}
     >
       <Trash2 className="size-3.5" />
     </Button>

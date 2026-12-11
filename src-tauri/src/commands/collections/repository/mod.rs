@@ -24,7 +24,10 @@ use uuid::Uuid;
 use crate::{
     commands::{
         error::CommandError,
-        models::{CollectionSummary, ImportedCollection, RepositoryLink, RepositoryPublishScope},
+        models::{
+            CollectionSummary, ImportedCollection, RepositoryLink, RepositoryOpen,
+            RepositoryPublishScope,
+        },
     },
     storage::StorageError,
     AppState,
@@ -89,6 +92,7 @@ struct Link {
     manifest_id: String,
     issue: Option<String>,
     watch: Option<WatchState>,
+    pending: Option<String>,
 }
 
 impl Link {
@@ -98,6 +102,7 @@ impl Link {
             root: row.get(0)?,
             manifest_id: row.get(1)?,
             issue: row.get(2)?,
+            pending: row.get(4)?,
             // An older stamp cannot establish whether a safety gate applies.
             watch: watch.and_then(|watch| serde_json::from_str(&watch).ok()),
         })
@@ -144,7 +149,7 @@ struct WatchState {
     issues: Vec<IssueKind>,
 }
 
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Debug, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryRequestChange {
     pub request_id: String,
@@ -175,7 +180,7 @@ pub(crate) fn linked(connection: &Connection, collection_id: &str) -> Result<boo
 
 fn read_link(connection: &Connection, collection_id: &str) -> Result<Option<Link>, StorageError> {
     Ok(connection.query_row(
-        "SELECT root, manifest_id, issue, watch_stamp FROM repository_links WHERE collection_id = ?",
+        "SELECT root, manifest_id, issue, watch_stamp, pending_changes FROM repository_links WHERE collection_id = ?",
         [collection_id],
         Link::from_row,
     ).optional()?)
@@ -303,11 +308,25 @@ fn publish_projection(
     let mut files = cache::project(
         connection,
         source,
-        manifest_id,
+        // The checkout UUID is allocated only at installation. Keep the
+        // projected bytes stable between review and approval.
+        &Uuid::nil().to_string(),
         &StoredFiles::new(),
         cache::Projection::Publish(&mut credentials),
     )?;
-    let scopes = values::share_source(connection, source, &mut files, approved)?;
+    let scopes = values::share_source(
+        connection,
+        source,
+        &mut files,
+        &credentials.values,
+        approved,
+    )?;
+    let file = files.get_mut(MANIFEST).unwrap();
+    let Entity::Manifest(metadata) = &mut file.entity else {
+        unreachable!()
+    };
+    metadata.id = manifest_id.into();
+    file.contents = format::encode(metadata)?;
     Ok(Publication {
         files,
         scopes,
@@ -319,24 +338,22 @@ fn publish_projection(
 #[specta::specta]
 pub fn open_repository(
     root: String,
-    create: bool,
-    source_collection_id: Option<String>,
-    preview: Option<Vec<RepositoryPublishScope>>,
-    link_existing: bool,
+    action: RepositoryOpen,
     state: State<'_, AppState>,
 ) -> Result<ImportedCollection, CommandError> {
-    let source = match (source_collection_id.as_deref(), preview.as_deref()) {
-        (None, None) => None,
-        (Some(id), Some(preview)) if create => Some((id, preview)),
-        _ => return Err(input("Review the collection's variables before publishing.").into()),
-    };
     let root = canonical_root(&root)?;
-    Ok(state.database.with_connection(|connection| {
-        if link_existing {
-            let (id, preview) = source.ok_or_else(|| input("Choose a collection to link."))?;
-            connect_inner(connection, &root, create, Some((id, preview)), Some(id))
-        } else {
-            connect(connection, &root, create, source)
+    Ok(state.database.with_connection(|connection| match &action {
+        RepositoryOpen::Open => connect(connection, &root, false, None),
+        RepositoryOpen::Create => connect(connection, &root, true, None),
+        RepositoryOpen::Link { source, preview } => connect_inner(
+            connection,
+            &root,
+            true,
+            Some((source, preview)),
+            Some(source),
+        ),
+        RepositoryOpen::Copy { source, preview } => {
+            connect(connection, &root, true, Some((source, preview)))
         }
     })?)
 }
@@ -365,6 +382,7 @@ fn connect_inner(
             |row| row.get(0),
         )
         .optional()?;
+    let mut environment_id_map = BTreeMap::new();
     let collection_id = match existing {
         Some(id) => {
             if create && source.is_some() {
@@ -376,7 +394,7 @@ fn connect_inner(
                 return Err(input("This repository is already linked. Restore its .conductor directory or relink the collection."));
             }
             if let Some(link) = read_link(connection, &id)? {
-                refresh_link(connection, &id, &link)?;
+                refresh_link(connection, &id, &link, Delivery::Deferred)?;
             }
             id
         }
@@ -392,7 +410,7 @@ fn connect_inner(
             let has_repository = repository_exists(root)?;
             let mut expected = None;
             let mut publish_source = None;
-            let mut inline = None;
+            let mut published = None;
             if has_repository && reuse.is_some() {
                 return Err(input("This folder already contains .conductor. Open it separately or choose an empty repository folder."));
             }
@@ -418,7 +436,7 @@ fn connect_inner(
                 let files = if let Some((source, preview)) = source {
                     let publication =
                         publish_projection(connection, source, &manifest_id, Some(preview))?;
-                    inline = Some(publication.credentials);
+                    published = Some((publication.credentials, publication.scopes));
                     publication.files
                 } else {
                     let manifest = Entity::Manifest(format::Manifest {
@@ -472,6 +490,7 @@ fn connect_inner(
                     Some(&manifest_id),
                     &StoredFiles::new(),
                     &Groups::new(),
+                    &HashMap::new(),
                 )?;
                 if let Some(issue) = issue_text(&issues) {
                     return Err(input(issue));
@@ -498,26 +517,45 @@ fn connect_inner(
                 expected.as_deref(),
                 &StoredFiles::new(),
                 &Groups::new(),
+                &HashMap::new(),
             )?;
             if has_repository {
-                if let Some((_, approved)) = source {
-                    if !values::matches_published_scopes(&files, approved) {
+                if let Some((source_id, approved)) = source {
+                    let projection = publish_projection(
+                        connection,
+                        source_id,
+                        expected.as_deref().unwrap(),
+                        Some(approved),
+                    )?;
+                    if !values::matches_published_scopes(&files, &projection.files) {
                         return Err(input("This collection was already published with different variable settings. Open the repository to finish linking it."));
                     }
+                    published = Some((projection.credentials, projection.scopes));
                 }
             }
             values::ensure_ignore(root)?;
             if let Some(source) = publish_source {
                 // On a retry the shared files are already installed. Rebuild only
                 // from the original collection and restore declared keys below.
-                let credentials = match inline {
-                    Some(credentials) => credentials,
+                let (credentials, scopes) = match published {
+                    Some(result) => result,
                     None => {
-                        publish_projection(connection, &source, expected.as_deref().unwrap(), None)?
-                            .credentials
+                        let projection = publish_projection(
+                            connection,
+                            &source,
+                            expected.as_deref().unwrap(),
+                            None,
+                        )?;
+                        (projection.credentials, projection.scopes)
                     }
                 };
-                let local = values::publish_local(connection, &source, &files, credentials.values)?;
+                let local = values::publish_local(
+                    connection,
+                    &source,
+                    &files,
+                    credentials.values,
+                    &scopes,
+                )?;
                 values::write_local(root, &local)?;
             }
             let (local, _) = values::fill_missing(root, &files)?;
@@ -534,6 +572,33 @@ fn connect_inner(
                 unreachable!()
             };
             let tx = connection.savepoint()?;
+            let published_id = reuse
+                .map(str::to_owned)
+                .unwrap_or_else(|| Uuid::new_v4().to_string());
+            if let Some((source_id, scopes)) = source {
+                // Older local databases can contain 32-digit IDs without hyphens.
+                let mut ids =
+                    tx.prepare("SELECT id FROM environments WHERE collection_id=? AND archived=0")?;
+                let originals = ids
+                    .query_map([source_id], |row| row.get::<_, String>(0))?
+                    .map(|row| row.map(|id| (id.replace('-', ""), id)))
+                    .collect::<Result<HashMap<_, _>, _>>()?;
+                for scope in scopes {
+                    let Some(remote) = &scope.environment_id else {
+                        continue;
+                    };
+                    if let Some(old) = originals.get(&remote.replace('-', "")) {
+                        let new = if scope.private_environment {
+                            let path =
+                                values::local_path(Some(values::environment_stem(&scope.path)));
+                            values::private::id(&published_id, &path)
+                        } else {
+                            local_id(&published_id, remote)
+                        };
+                        environment_id_map.insert(old.clone(), new);
+                    }
+                }
+            }
             let id = if let Some(id) = reuse {
                 if let Some(problem) = &issue {
                     return Err(input(problem.clone()));
@@ -546,7 +611,7 @@ fn connect_inner(
                 tx.execute("DELETE FROM variables WHERE collection_id=?", [id])?;
                 id.to_owned()
             } else {
-                let id = Uuid::new_v4().to_string();
+                let id = published_id;
                 let now = Utc::now().to_rfc3339();
                 tx.execute(
                     "INSERT INTO collections (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
@@ -572,6 +637,7 @@ fn connect_inner(
     };
 
     Ok(ImportedCollection {
+        environment_id_map,
         collections: read_collections(connection)?,
         tree: read_tree(connection, &collection_id)?,
         collection_id,
@@ -703,7 +769,7 @@ fn unlink(
     };
     verify()?;
     // Include edits made outside Conductor before removing the only files that hold them.
-    let (_, watch) = refresh_locked(db, id, &link, Watch::read(root))?;
+    let (_, watch) = refresh_locked(db, id, &link, Watch::read(root), Delivery::Deferred)?;
     let watch = watch.ok_or_else(|| {
         input("Could not read the repository. Unlink without deleting the folder.")
     })?;
@@ -739,10 +805,11 @@ fn detach(db: &mut Connection, id: &str) -> Result<ImportedCollection, StorageEr
         .prepare("SELECT id FROM environments WHERE collection_id=? AND archived=0")?
         .query_map([id], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
+    let mut environment_id_map = BTreeMap::new();
     let mut copy = tx.prepare(
         "INSERT INTO variables
-         (scope, collection_id, environment_id, key, current_value, enabled, sensitive, created_at, updated_at)
-         SELECT ?1, ?2, ?3, key, coalesce(value, ''), enabled, sensitive, ?4, ?4
+         (scope, collection_id, environment_id, key, current_value, enabled, sensitive, required_secret, created_at, updated_at)
+         SELECT ?1, ?2, ?3, key, coalesce(value, ''), enabled, sensitive, required_secret OR local_required, ?4, ?4
          FROM repository_variables WHERE collection_id = ?5 AND scope_id = ?6",
     )?;
     copy.execute(params!["collection", id, None::<String>, now, id, id])?;
@@ -753,6 +820,7 @@ fn detach(db: &mut Connection, id: &str) -> Result<ImportedCollection, StorageEr
             params![new_id, old],
         )?;
         copy.execute(params!["environment", None::<String>, new_id, now, id, old])?;
+        environment_id_map.insert(old, new_id);
     }
     drop(copy);
     tx.execute(
@@ -761,6 +829,7 @@ fn detach(db: &mut Connection, id: &str) -> Result<ImportedCollection, StorageEr
     )?;
     tx.execute("DELETE FROM repository_links WHERE collection_id=?", [id])?;
     let result = ImportedCollection {
+        environment_id_map,
         collection_id: id.into(),
         collections: read_collections(&tx)?,
         tree: read_tree(&tx, id)?,
@@ -792,7 +861,13 @@ fn relocate(
     let stored = cache::stored_files(connection, collection_id)?;
     let groups = cache::groups(connection, collection_id)?;
     let _lock = lock_root(root)?;
-    let (_, _, issues) = scan(root, Some(&link.manifest_id), &stored, &groups)?;
+    let (_, _, issues) = scan(
+        root,
+        Some(&link.manifest_id),
+        &stored,
+        &groups,
+        &cache::archived_environments(connection, collection_id)?,
+    )?;
     values::ensure_ignore(root)?;
     let tx = connection.savepoint()?;
     tx.execute(
@@ -843,13 +918,14 @@ fn refresh_after(
 ) -> Result<RepositoryRefresh, StorageError> {
     let links = {
         let mut statement = connection.prepare(
-            "SELECT root, manifest_id, issue, watch_stamp, collection_id FROM repository_links",
+            "SELECT root, manifest_id, issue, watch_stamp, pending_changes, collection_id FROM repository_links",
         )?;
         let rows = statement.query_map([], |row| {
-            Ok((row.get::<_, String>(4)?, Link::from_row(row)?))
+            Ok((row.get::<_, String>(5)?, Link::from_row(row)?))
         })?;
         rows.collect::<Result<Vec<_>, _>>()?
     };
+    let mut has_pending = false;
     let mut summary_changed = false;
     let mut changed_collection_ids = Vec::new();
     let mut changed_requests = Vec::new();
@@ -859,11 +935,15 @@ fn refresh_after(
         let mut changes = if first.as_ref().is_some_and(|(saved, _)| *saved == id) {
             first.take().expect("checked the changed collection").1
         } else {
-            match refresh_link(connection, &id, &link) {
+            match refresh_link(connection, &id, &link, Delivery::Immediate) {
                 Ok(changes) => changes,
                 Err(error) => report_refresh_error(connection, &id, &link, error)?,
             }
         };
+        if let Some(pending) = &link.pending {
+            has_pending = true;
+            changes.include_pending(pending)?;
+        }
         summary_changed |= changes.summary;
         if changes.shared {
             changed_collection_ids.push(id.clone());
@@ -874,10 +954,17 @@ fn refresh_after(
         changed_requests.append(&mut changes.requests);
         changed_environment_ids.append(&mut changes.environments);
     }
+    let collections = summary_changed
+        .then(|| read_collections(connection))
+        .transpose()?;
+    if has_pending {
+        connection.execute(
+            "UPDATE repository_links SET pending_changes=NULL WHERE pending_changes IS NOT NULL",
+            [],
+        )?;
+    }
     Ok(RepositoryRefresh {
-        collections: summary_changed
-            .then(|| read_collections(connection))
-            .transpose()?,
+        collections,
         changed_requests,
         changed_collection_ids,
         changed_environment_ids,
@@ -885,7 +972,13 @@ fn refresh_after(
     })
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy)]
+enum Delivery {
+    Immediate,
+    Deferred,
+}
+
+#[derive(Default, Deserialize, Serialize)]
 struct Changes {
     shared: bool,
     summary: bool,
@@ -894,15 +987,35 @@ struct Changes {
     environments: Vec<String>,
 }
 
+impl Changes {
+    // Implicit refreshes can run several times before the workspace asks for
+    // changes. Keep only the newest revision (including removals) per request.
+    fn include_pending(&mut self, pending: &str) -> Result<(), StorageError> {
+        let older: Self = serde_json::from_str(pending)?;
+        self.shared |= older.shared;
+        self.summary |= older.summary;
+        self.variables |= older.variables;
+        self.environments.extend(older.environments);
+        self.environments.sort_unstable();
+        self.environments.dedup();
+        self.requests.extend(older.requests);
+        self.requests
+            .sort_by(|a, b| a.request_id.cmp(&b.request_id));
+        self.requests.dedup_by(|a, b| a.request_id == b.request_id);
+        Ok(())
+    }
+}
+
 fn refresh_link(
     connection: &mut Connection,
     collection_id: &str,
     link: &Link,
+    delivery: Delivery,
 ) -> Result<Changes, StorageError> {
     let root = Path::new(&link.root);
     let lock = lock_root(root);
     match lock {
-        Ok(_lock) => refresh_locked(connection, collection_id, link, Watch::read(root))
+        Ok(_lock) => refresh_locked(connection, collection_id, link, Watch::read(root), delivery)
             .map(|(changes, _)| changes),
         Err(error) => report_refresh_error(connection, collection_id, link, error),
     }
@@ -931,6 +1044,7 @@ fn refresh_locked(
     collection_id: &str,
     link: &Link,
     watch: Result<Watch, StorageError>,
+    delivery: Delivery,
 ) -> Result<(Changes, Option<Watch>), StorageError> {
     let root = Path::new(&link.root);
     if watch
@@ -951,8 +1065,13 @@ fn refresh_locked(
         })?;
         let stored = cache::stored_files(connection, collection_id)?;
         let old_groups = cache::groups(connection, collection_id)?;
-        let (files, groups, mut issues) =
-            scan(root, Some(&link.manifest_id), &stored, &old_groups)?;
+        let (files, groups, mut issues) = scan(
+            root,
+            Some(&link.manifest_id),
+            &stored,
+            &old_groups,
+            &cache::archived_environments(connection, collection_id)?,
+        )?;
         let local = match values::fill_missing(root, &files) {
             Ok((local, wrote_placeholders)) => {
                 if wrote_placeholders {
@@ -1015,13 +1134,23 @@ fn refresh_locked(
     if valid_local {
         values::private::cache(&tx, collection_id, &files, &local, &mut changes)?;
     }
-    tx.execute(
-        "UPDATE repository_links SET issue = ?, watch_stamp = ? WHERE collection_id = ?",
-        params![issue, stamp, collection_id],
-    )?;
-    tx.commit()?;
     changes.summary |= issue != link.issue;
     changes.shared |= changes.summary;
+    // The stamp invalidates the previous diff. Persist any undelivered delta
+    // in the same transaction so a failed Send or private edit cannot lose it.
+    let pending = if matches!(delivery, Delivery::Deferred) {
+        if let Some(older) = &link.pending {
+            changes.include_pending(older)?;
+        }
+        Some(serde_json::to_string(&changes)?)
+    } else {
+        None
+    };
+    tx.execute(
+        "UPDATE repository_links SET issue = ?, watch_stamp = ?, pending_changes=COALESCE(?, pending_changes) WHERE collection_id = ?",
+        params![issue, stamp, pending, collection_id],
+    )?;
+    tx.commit()?;
     Ok((changes, Some(watch)))
 }
 
@@ -1079,7 +1208,7 @@ pub(crate) fn refresh_private_for_send(
 ) -> Result<(), StorageError> {
     if private_needs_refresh_for_send(connection, collection_id, environment_id)? {
         let link = read_link(connection, collection_id)?.expect("checked linked collection");
-        refresh_link(connection, collection_id, &link)?;
+        refresh_link(connection, collection_id, &link, Delivery::Deferred)?;
         if private_needs_refresh_for_send(connection, collection_id, environment_id)? {
             return Err(repair_local());
         }
@@ -1277,6 +1406,7 @@ fn scan(
     expected_id: Option<&str>,
     stored: &StoredFiles,
     old_groups: &Groups,
+    archived: &HashMap<String, String>,
 ) -> Result<(Files, Groups, Vec<Issue>), StorageError> {
     let mut manifest = read_manifest(root, expected_id)?;
     let Entity::Manifest(data) = &mut manifest.entity else {
@@ -1304,7 +1434,10 @@ fn scan(
     let mut failed_folders = HashSet::new();
     let mut invalid_requests = HashMap::new();
     let environment_file = |path: &str, contents: Vec<u8>| -> Result<_, StorageError> {
-        let previous = stored.get(path).map(|file| remote_id(&file.id));
+        let previous = stored
+            .get(path)
+            .map(|file| remote_id(&file.id))
+            .or_else(|| archived.get(path).map(|id| remote_id(id)));
         let entity = Entity::Environment(format::parse_variables(
             &contents,
             Some((values::environment_stem(path), previous)),
@@ -2173,6 +2306,14 @@ impl<'a> ReadablePaths<'a> {
     }
 }
 
-pub(super) fn summary_link(root: Option<String>, issue: Option<String>) -> Option<RepositoryLink> {
-    root.map(|root| RepositoryLink { root, issue })
+pub(super) fn summary_link(
+    root: Option<String>,
+    issue: Option<String>,
+    using_cache: bool,
+) -> Option<RepositoryLink> {
+    root.map(|root| RepositoryLink {
+        root,
+        issue,
+        using_cache,
+    })
 }

@@ -8,8 +8,9 @@ use reqwest::{
 use tauri::State;
 use uuid::Uuid;
 
+#[cfg(test)]
+use crate::commands::collections::repository;
 use crate::commands::{
-    collections::repository,
     error::CommandError,
     models::{
         KeyValue, RequestDetail, ResolvedRequestPreview, ResponseBodyFormat, ResponseHeader,
@@ -17,12 +18,12 @@ use crate::commands::{
     },
     variables::save_script_variables,
 };
-use crate::{storage::StorageError, AppState};
+use crate::AppState;
 
 use super::postman_scripts::ScriptVariableScope;
 use super::{
-    auth, body, postman_scripts, pretty_json, read_request_context, request_context, resolver,
-    response_files, RequestPurpose,
+    auth, body, postman_scripts, pretty_json, request_context, resolver, response_files,
+    RequestPurpose,
 };
 
 #[tauri::command(async)]
@@ -42,6 +43,15 @@ pub fn resolve_request(
     })?;
     let resolved = resolver::resolve_request_with_context(&request, inherited_auth, &variables);
     Ok(ResolvedRequestPreview {
+        variable_targets: resolved
+            .variable_values
+            .keys()
+            .filter_map(|key| {
+                variables
+                    .target(key, &request.collection_id, environment_id.as_deref())
+                    .map(|target| (key.clone(), target))
+            })
+            .collect(),
         inherited_auth: resolved.inherited_auth,
         unresolved_variables: resolved.unresolved_variables,
         variable_values: resolved.variable_values,
@@ -60,52 +70,12 @@ pub(crate) async fn send(
     state: &AppState,
     input: SendRequestInput,
 ) -> Result<SendRequestResult, CommandError> {
-    let read_context = |connection: &rusqlite::Connection| {
-        // Placement, inherited auth, variables, and the private file's cache
-        // stamp must come from the same database snapshot.
-        let snapshot = connection.unchecked_transaction()?;
-        let (variables, inherited_auth) = read_request_context(
-            &snapshot,
-            &input.request,
-            input.environment_id.as_deref(),
-            RequestPurpose::Send,
-        )?;
-        let resolved =
-            resolver::resolve_request_with_context(&input.request, inherited_auth, &variables);
-        let uses_private = resolved
-            .variable_values
-            .keys()
-            .chain(&resolved.unresolved_variables)
-            .any(|key| variables.relies_on_private_repository_value(key));
-        let uses_linked_variables = input.request.repository_revision.is_some()
-            && (!resolved.variable_values.is_empty() || !resolved.unresolved_variables.is_empty());
-        let refresh = (uses_private || uses_linked_variables)
-            && repository::private_needs_refresh_for_send(
-                &snapshot,
-                &input.request.collection_id,
-                input.environment_id.as_deref(),
-            )?;
-        snapshot.commit()?;
-        Ok((variables, resolved, refresh))
-    };
-    let (mut variables, mut resolved, mut refresh) =
-        state.database.with_read_connection(read_context)?;
-    if refresh {
-        state.database.with_connection(|connection| {
-            repository::refresh_private_for_send(
-                connection,
-                &input.request.collection_id,
-                input.environment_id.as_deref(),
-            )
-        })?;
-        (variables, resolved, refresh) = state.database.with_read_connection(read_context)?;
-        if refresh {
-            return Err(StorageError::InvalidInput(
-                "A .local.json file changed during Send. Try again.".into(),
-            )
-            .into());
-        }
-    }
+    let (variables, resolved) = super::resolve_for_use(
+        state,
+        &input.request,
+        input.environment_id.as_deref(),
+        RequestPurpose::Send,
+    )?;
     if !resolved.unresolved_variables.is_empty() {
         return Err("request has unresolved variables".into());
     }

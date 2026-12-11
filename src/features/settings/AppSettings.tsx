@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
-import type { SettingsTab } from "@/features/types";
+import type { SettingsTab, VariableTarget } from "@/features/types";
 import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
 import { AboutPane } from "./AboutPane";
 import { AppearancePane } from "./AppearancePane";
@@ -22,6 +22,7 @@ const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
 
 export function AppSettings({
   open,
+  initialTarget,
   onOpenChange,
   tab,
   onTabChange,
@@ -29,6 +30,7 @@ export function AppSettings({
   consumeUpdateCheck,
 }: {
   open: boolean;
+  initialTarget?: VariableTarget;
   onOpenChange: (open: boolean) => void;
   tab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
@@ -46,6 +48,7 @@ export function AppSettings({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        data-settings=""
         ref={contentRef}
         showCloseButton={false}
         aria-describedby={undefined}
@@ -99,6 +102,7 @@ export function AppSettings({
             variant="ghost"
             size="icon"
             className="size-7 text-[var(--app-dim)] hover:text-[var(--app-text)]"
+            aria-label="Close settings"
             onClick={() => onOpenChange(false)}
           >
             <X className="size-3.5" />
@@ -126,7 +130,10 @@ export function AppSettings({
               {tab === "appearance" ? <AppearancePane /> : null}
               {tab === "collections" ? <CollectionsPane /> : null}
               {tab === "variables" ? (
-                <VariablesPane activeCollectionId={activeCollectionId} />
+                <VariablesPane
+                  initialTarget={initialTarget}
+                  activeCollectionId={activeCollectionId}
+                />
               ) : null}
               {tab === "shortcuts" ? <ShortcutsPane /> : null}
               {tab === "about" ? (

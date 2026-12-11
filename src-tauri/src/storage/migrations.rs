@@ -23,12 +23,13 @@ pub fn run(connection: &Connection) -> Result<(), StorageError> {
         return Ok(());
     }
 
-    let (has_environment_owner, has_repository_links, has_private_files) = connection.query_row(
+    let (has_environment_owner, has_repository_links, has_private_files, has_transitions) = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('environments') WHERE name = 'collection_id'),
                 EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'repository_links'),
-                EXISTS(SELECT 1 FROM pragma_table_info('environments') WHERE name = 'private_file')",
+                EXISTS(SELECT 1 FROM pragma_table_info('environments') WHERE name = 'private_file'),
+                EXISTS(SELECT 1 FROM pragma_table_info('variables') WHERE name = 'required_secret')",
         [],
-        |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?, row.get::<_,bool>(2)?)),
+        |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?, row.get::<_,bool>(2)?,row.get::<_,bool>(3)?)),
     )?;
     if !has_environment_owner {
         rebuild_without_foreign_keys(
@@ -47,6 +48,11 @@ pub fn run(connection: &Connection) -> Result<(), StorageError> {
     if !has_private_files {
         let tx = connection.unchecked_transaction()?;
         tx.execute_batch(include_str!("schema/004_private_environments.sql"))?;
+        tx.commit()?;
+    }
+    if !has_transitions {
+        let tx = connection.unchecked_transaction()?;
+        tx.execute_batch(include_str!("schema/005_environment_transitions.sql"))?;
         tx.commit()?;
     }
     Ok(())
@@ -87,6 +93,32 @@ fn rebuild_without_foreign_keys(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upgrading_preserves_linked_and_ordinary_values_without_adding_requirements() {
+        let db = crate::storage::test_connection();
+        db.execute_batch("ALTER TABLE environments DROP COLUMN archived_path;
+            ALTER TABLE variables DROP COLUMN required_secret;
+            ALTER TABLE repository_variables DROP COLUMN local_required;
+            ALTER TABLE repository_links DROP COLUMN pending_changes;
+            INSERT INTO collections (id, name, created_at, updated_at) VALUES ('a', 'A', '', '');
+            INSERT INTO repository_links(collection_id, root, manifest_id) VALUES ('a', '/test', 'manifest');
+            INSERT INTO repository_variables(collection_id, scope_id, key, value, enabled, sensitive, local, required_secret)
+                VALUES ('a', 'a', 'token', 'secret', 1, 1, 1, 1);
+            INSERT INTO variables(scope, key, current_value, created_at, updated_at)
+                VALUES ('global', 'test', 'kept', '', '');").unwrap();
+        run(&db).unwrap();
+        run(&db).unwrap();
+        assert!(db
+            .query_row(
+                "SELECT current_value='kept' AND NOT v.required_secret
+            AND r.value='secret' AND r.required_secret AND NOT r.local_required
+            FROM variables v CROSS JOIN repository_variables r",
+                [],
+                |row| row.get::<_, bool>(0)
+            )
+            .unwrap());
+    }
 
     #[test]
     fn private_file_upgrade_keeps_existing_environments_shared() {
@@ -158,6 +190,8 @@ mod tests {
             .and_then(|()| {
                 connection.execute_batch(
                     "DROP TABLE repository_variables;
+                     ALTER TABLE environments DROP COLUMN archived_path;
+                     ALTER TABLE variables DROP COLUMN required_secret;
                      DROP TABLE repository_pending_publishes;
                      ALTER TABLE environments DROP COLUMN private_file;
                      ALTER TABLE environments DROP COLUMN archived;

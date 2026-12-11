@@ -28,7 +28,8 @@ use commands::requests::{
 use commands::variables::{
     apply_variable_changes, create_environment, delete_environment, duplicate_environment,
     get_shared_variable, import_postman_environment, list_environments, list_variables,
-    preview_variable_share, private_environment, rename_environment, save_shared_variable,
+    missing_repository_values, preview_variable_share, private_environment, rename_environment,
+    save_shared_variable,
 };
 use commands::workspace_state::{get_workspace_state, set_workspace_state};
 use storage::Database;
@@ -130,6 +131,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             list_collections,
             list_environments,
             list_variables,
+            missing_repository_values,
             pick_and_import_postman_collection,
             rename_collection,
             rename_environment,

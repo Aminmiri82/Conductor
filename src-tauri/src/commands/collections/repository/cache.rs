@@ -60,6 +60,18 @@ pub(super) struct File {
 pub(super) type Files = BTreeMap<String, File>;
 pub(super) type StoredFiles = BTreeMap<String, StoredFile>;
 
+pub(super) fn archived_environments(
+    connection: &Connection,
+    collection_id: &str,
+) -> Result<HashMap<String, String>, StorageError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT archived_path, id FROM environments
+         WHERE collection_id=? AND archived_path IS NOT NULL ORDER BY rowid",
+    )?;
+    let rows = statement.query_map([collection_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 pub(super) fn stored_files(
     connection: &Connection,
     collection_id: &str,
@@ -640,9 +652,11 @@ pub(super) fn apply(
                     )
                 }) =>
             {
+                // Keep the identity of a hand-authored file without $id when
+                // switching to a branch that does not contain its path.
                 tx.execute(
-                    "UPDATE environments SET archived = 1 WHERE id = ?",
-                    [&old.id],
+                    "UPDATE environments SET archived = 1, archived_path = ? WHERE id = ?",
+                    params![path, old.id],
                 )?;
                 environments.push(old.id.clone());
             }
@@ -779,7 +793,7 @@ fn write_environment(
     let id = local_id(collection_id, &environment.id);
     connection.execute(
         "INSERT INTO environments (id, collection_id, name, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, archived = 0",
+         VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, archived = 0, archived_path = NULL",
         params![id, collection_id, environment.name, now, now],
     )?;
     Ok(())

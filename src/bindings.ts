@@ -40,10 +40,10 @@ export const commands = {
 	 *  Asks where to save the collection, offering "<collection>.postman_collection.json",
 	 *  and writes it there. With `include_environments`, each active environment
 	 *  goes next to it as "<file stem> - <environment>.postman_environment.json",
-	 *  replacing a file of that name. Returns the written file's name, or `None`
+	 *  replacing a file of that name. Returns the filename and number of environment files, or `None`
 	 *  when the user cancels.
 	 */
-	exportPostmanCollection: (collectionId: string, includeEnvironments: boolean) => __TAURI_INVOKE<string | null>("export_postman_collection", { collectionId, includeEnvironments }),
+	exportPostmanCollection: (collectionId: string, includeEnvironments: boolean) => __TAURI_INVOKE<[string, number] | null>("export_postman_collection", { collectionId, includeEnvironments }),
 	getCollectionProfile: (collectionId: string) => __TAURI_INVOKE<CollectionProfile>("get_collection_profile", { collectionId }),
 	getCollectionTree: (collectionId: string) => __TAURI_INVOKE<CollectionNode[]>("get_collection_tree", { collectionId }),
 	getRequest: (requestId: string) => __TAURI_INVOKE<RequestDetail>("get_request", { requestId }),
@@ -56,7 +56,7 @@ export const commands = {
 	 */
 	importPostmanCollection: (path: string) => __TAURI_INVOKE<ImportedCollection>("import_postman_collection", { path }),
 	inspectRepository: (root: string) => __TAURI_INVOKE<boolean>("inspect_repository", { root }),
-	openRepository: (root: string, create: boolean, sourceCollectionId: string | null, preview: RepositoryPublishScope[] | null, linkExisting: boolean) => __TAURI_INVOKE<ImportedCollection>("open_repository", { root, create, sourceCollectionId, preview, linkExisting }),
+	openRepository: (root: string, action: RepositoryOpen) => __TAURI_INVOKE<ImportedCollection>("open_repository", { root, action }),
 	previewRepositoryPublish: (sourceCollectionId: string) => __TAURI_INVOKE<RepositoryPublishScope[]>("preview_repository_publish", { sourceCollectionId }),
 	previewVariableShare: (target: VariableTarget, key: string) => __TAURI_INVOKE<SharePreview>("preview_variable_share", { target, key }),
 	refreshRepositories: (linkedCollections: CollectionSummary[]) => __TAURI_INVOKE<RepositoryRefresh>("refresh_repositories", { linkedCollections }),
@@ -67,6 +67,8 @@ export const commands = {
 	listCollections: () => __TAURI_INVOKE<CollectionSummary[]>("list_collections"),
 	listEnvironments: () => __TAURI_INVOKE<EnvironmentSummary[]>("list_environments"),
 	listVariables: (target: VariableTarget) => __TAURI_INVOKE<VariableEntry[]>("list_variables", { target }),
+	/**  Onboarding needs counts by scope, never the values themselves. */
+	missingRepositoryValues: (collectionId: string) => __TAURI_INVOKE<{ [key in string]: number }>("missing_repository_values", { collectionId }),
 	/**  `None` when the user cancels the dialog. */
 	pickAndImportPostmanCollection: () => __TAURI_INVOKE<ImportedCollection | null>("pick_and_import_postman_collection"),
 	renameCollection: (collectionId: string, name: string) => __TAURI_INVOKE<CollectionSummary[]>("rename_collection", { collectionId, name }),
@@ -252,6 +254,7 @@ export type EnvironmentSummary = {
 };
 
 export type EnvironmentVariableCount = {
+	private: boolean,
 	id: string,
 	name: string,
 	variableCount: number,
@@ -284,6 +287,8 @@ export type GraphqlBody = {
  *  follow-up calls: the new collection, the updated collection list, and its tree.
  */
 export type ImportedCollection = {
+	/**  Source IDs mapped to their new checkout or local equivalents. */
+	environmentIdMap?: { [key in string]: string },
 	collectionId: string,
 	collections: CollectionSummary[],
 	tree: CollectionNode[],
@@ -314,16 +319,25 @@ export type RenameEnvironmentInput = {
 };
 
 export type RepositoryLink = {
+	usingCache: boolean,
 	root: string,
 	issue: string | null,
 };
+
+export type RepositoryOpen = { kind: "open" } | { kind: "create" } | { kind: "link"; source: string; preview: RepositoryPublishScope[] } | { kind: "copy"; source: string; preview: RepositoryPublishScope[] };
 
 export type RepositoryPublishScope = {
 	environmentId: string | null,
 	name: string,
 	sharedKeys: string[],
 	secretKeys: string[],
-	localByDefault: string[],
+	path: string,
+	privateEnvironment: boolean,
+	enabledKeys: string[],
+	disabledKeys: string[],
+	credentialKeys: string[],
+	confirmedCredentials: boolean,
+	revision: string,
 };
 
 export type RepositoryRefresh = {
@@ -368,6 +382,7 @@ export type RequestDetail = {
 };
 
 export type ResolvedRequestPreview = {
+	variableTargets?: { [key in string]: VariableTarget },
 	/**
 	 *  From the request's folders and collection in the database, so it
 	 *  follows moves without reloading the request.

@@ -1,6 +1,6 @@
 import { save } from "@tauri-apps/plugin-dialog";
 import { AlertTriangle, Download } from "lucide-react";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   ResizableHandle,
@@ -14,7 +14,11 @@ import { KeyValueTable } from "@/features/requests/KeyValueTable";
 import { BodyEditor } from "@/features/requests/BodyEditor";
 import { AuthEditor } from "@/features/requests/AuthEditor";
 import { RequestTabsBar } from "@/features/requests/RequestTabsBar";
-import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
+import { useVariableMasks } from "@/features/variables/variableMasks";
+import {
+  useWorkspaceStore,
+  useUnavailableEnvironment,
+} from "@/features/workspace/workspaceStore";
 import { useDraftStore, useDraftValue } from "@/features/workspace/draftStore";
 import { useResponseStore } from "@/features/workspace/responseStore";
 import { useWorkspaceUiStore } from "@/features/workspace/workspaceUiStore";
@@ -36,12 +40,16 @@ const ResponseViewer = lazy(() =>
 const VariablesSection = lazy(
   () => import("@/features/variables/VariableEditor"),
 );
+const RepositoryWelcome = lazy(
+  () => import("@/features/collections/RepositoryWelcome"),
+);
 const RepositoryConflict = lazy(() => import("./RepositoryConflict"));
 
 // Split into sections that each select only the draft fields they render,
 // so a keystroke in one field does not re-render the rest of the workspace.
 export function RequestWorkspace() {
   const activeRequestId = useWorkspaceStore((state) => state.activeRequestId);
+  const [focus, setFocus] = useState<{ id: string; key: string }>();
   const hasDraft = useDraftStore((state) =>
     activeRequestId ? state.drafts.has(activeRequestId) : false,
   );
@@ -50,7 +58,18 @@ export function RequestWorkspace() {
       state.tabs.find((tab) => tab.requestId === activeRequestId)?.conflict,
   );
 
+  const collection = useWorkspaceStore((state) =>
+    state.collections.find((item) => item.id === state.activeCollectionId),
+  );
   if (!activeRequestId || !hasDraft) {
+    if (!activeRequestId && collection?.repository)
+      return (
+        <section className="flex h-full items-center justify-center">
+          <Suspense>
+            <RepositoryWelcome key={collection.id} collection={collection} />
+          </Suspense>
+        </section>
+      );
     return (
       <section className="flex h-full items-center justify-center bg-[var(--app-bg)]">
         <div className="max-w-sm text-center">
@@ -66,15 +85,26 @@ export function RequestWorkspace() {
   return (
     <section className="flex h-full min-h-0 flex-col bg-[var(--app-bg)]">
       <RequestTabsBar />
-      <UrlBarSection requestId={activeRequestId} />
+      <UrlBarSection
+        requestId={activeRequestId}
+        onSetup={(key) => setFocus({ id: activeRequestId, key })}
+      />
       {conflict ? (
         <Suspense>
-          <RepositoryConflict removed={conflict.revision === null} />
+          <RepositoryConflict
+            key={JSON.stringify([activeRequestId, conflict.revision])}
+            requestId={activeRequestId}
+            revision={conflict.revision}
+          />
         </Suspense>
       ) : null}
       <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1">
         <ResizablePanel defaultSize="58%" minSize="34%">
-          <RequestEditors requestId={activeRequestId} />
+          <RequestEditors
+            requestId={activeRequestId}
+            focusKey={focus?.id === activeRequestId ? focus.key : undefined}
+            onFocused={() => setFocus(undefined)}
+          />
         </ResizablePanel>
         <ResizableHandle className="bg-[var(--app-line)]" />
         <ResizablePanel defaultSize="42%" minSize="24%">
@@ -88,7 +118,13 @@ export function RequestWorkspace() {
 const NO_UNRESOLVED: string[] = [];
 const NO_VALUES: ResolvedRequestPreview["variableValues"] = {};
 
-function UrlBarSection({ requestId }: { requestId: string }) {
+function UrlBarSection({
+  requestId,
+  onSetup,
+}: {
+  requestId: string;
+  onSetup: (key: string) => void;
+}) {
   const name = useDraftValue(requestId, (request) => request.name);
   const method = useDraftValue(requestId, (request) => request.method);
   const url = useDraftValue(requestId, (request) => request.url);
@@ -116,10 +152,36 @@ function UrlBarSection({ requestId }: { requestId: string }) {
     useDraftStore(
       (state) => state.previews.get(requestId)?.unresolvedVariables,
     ) ?? NO_UNRESOLVED;
-  const variableValues =
+  const rawValues =
     useDraftStore((state) => state.previews.get(requestId)?.variableValues) ??
     NO_VALUES;
 
+  const targets = useDraftStore(
+    (state) => state.previews.get(requestId)?.variableTargets,
+  );
+  const masks = useVariableMasks();
+  const variableValues = useMemo(
+    () =>
+      targets
+        ? Object.fromEntries(
+            Object.entries(rawValues).map(([key, value]) => {
+              const target = targets[key];
+              return [
+                key,
+                target && masks.isMasked(target, key, value === null)
+                  ? null
+                  : value,
+              ];
+            }),
+          )
+        : rawValues,
+    [targets, rawValues, masks],
+  );
+  const collectionId = useDraftValue(
+    requestId,
+    (request) => request.collectionId,
+  );
+  const unavailable = useUnavailableEnvironment(collectionId);
   if (name === undefined || method === undefined || url === undefined) {
     return null;
   }
@@ -131,7 +193,7 @@ function UrlBarSection({ requestId }: { requestId: string }) {
         sending={sending}
         saving={saving}
         saveBlocked={Boolean(tab?.conflict)}
-        requestRemoved={tab?.conflict?.revision === null}
+        executionBlocked={unavailable || tab?.conflict?.revision === null}
         dirty={tab?.dirty ?? false}
         unresolvedKeys={unresolved}
         variableValues={variableValues}
@@ -140,18 +202,36 @@ function UrlBarSection({ requestId }: { requestId: string }) {
         onSave={() => void saveActiveRequest()}
         onCopyCurl={copyActiveRequestAsCurl}
       />
-      {repositoryRequest && !tab?.conflict ? (
+      {unavailable ? (
+        <p role="alert" className="mt-2 text-xs text-amber-300">
+          Your environment is unavailable. Choose another or select No
+          environment to continue.
+        </p>
+      ) : repositoryRequest && !tab?.conflict && !unresolved.length ? (
         <div className="mt-2 text-xs text-[var(--app-dim)]">
-          Saves to the repository. Use variables for credentials.
+          Request changes are public in this repository. Use variables for
+          private values.
         </div>
       ) : null}
       {unresolved.length ? (
         <div className="mt-2 flex items-start gap-2 rounded-md border border-amber-400/20 bg-amber-400/10 px-2 py-1.5 text-xs text-amber-200">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1 wrap-anywhere">
             <span className="font-medium">Unresolved variables: </span>
             {unresolved.map((key) => `{{${key}}}`).join(", ")}
           </div>
+          <button
+            type="button"
+            className="shrink-0 underline underline-offset-2"
+            onClick={() => {
+              useWorkspaceUiStore
+                .getState()
+                .setRequestEditorTab(requestId, "variables");
+              onSetup(unresolved[0]);
+            }}
+          >
+            Set up values
+          </button>
         </div>
       ) : null}
     </div>
@@ -159,7 +239,15 @@ function UrlBarSection({ requestId }: { requestId: string }) {
 }
 
 // Radix tabs mount only the active panel, so only that editor subscribes.
-function RequestEditors({ requestId }: { requestId: string }) {
+function RequestEditors({
+  requestId,
+  focusKey,
+  onFocused,
+}: {
+  requestId: string;
+  focusKey?: string;
+  onFocused: () => void;
+}) {
   const activeEditorTab = useWorkspaceUiStore(
     (state) => state.workspaceUi.requestEditorTabs[requestId] ?? "params",
   );
@@ -198,7 +286,11 @@ function RequestEditors({ requestId }: { requestId: string }) {
       </TabsContent>
       <TabsContent value="variables" className="min-h-0 flex-1 p-0">
         <Suspense>
-          <VariablesSection requestId={requestId} />
+          <VariablesSection
+            requestId={requestId}
+            focusKey={focusKey}
+            onFocused={onFocused}
+          />
         </Suspense>
       </TabsContent>
     </Tabs>

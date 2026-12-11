@@ -97,12 +97,20 @@ Fill the token in locally, select **local**, then send **Health**.
 }
 ```
 
-Local strings override the corresponding defaults. Use an object like
-`{ "value": "personal", "sensitive": true }` to mask a value or add
-`"enabled": false` to disable it. Masking and file location are independent.
-Required secrets are masked automatically. Environment variables override
-collection variables, which override device globals. Globals never enter
-repository files.
+Local strings override the corresponding public defaults. An object can
+also set `"enabled": false`. Private copies of required variables can carry
+`"required": true` so an empty or disabled value still blocks fallback.
+This flag in a private file never publishes the key. Environment variables
+override collection variables, which override device globals. Globals never
+enter repository files.
+
+**Public** means readable by everyone with access to the repository once
+committed. **Private** means stored in an ignored file in this checkout.
+The eye button only changes the display on this device. It cannot change
+visibility, create an override, change the resolved value or affect export.
+Existing `sensitive` metadata and required secrets provide initial masking
+defaults. [Display preferences](../../src/features/variables/variableMasks.ts)
+contain keys and flags, never values.
 
 The filename supplies the default display name. Conductor can write
 `$name` for a display name and `$id` for a shared environment's UUID.
@@ -113,14 +121,15 @@ A matching shared file on another branch pairs with it again.
 
 ## Editing And Sharing
 
-Open **Settings → Variables**. Table edits go to the local file. **Use shared
-value** removes an override. **Edit shared value** changes the public default.
-**Declare required secret** adds a shared key with a null value.
-**Make shared** on a local variable lets you review the value and destination
-before removing the override. You can share a credential or replace an existing
-default after confirmation. Conductor checks that the reviewed values still
-match the files. Removing the last override deletes the paired local file.
-An empty standalone private file still defines an environment.
+Open **Settings → Variables** or use **Set up values** from the collection.
+Both variable editors autosave ordinary edits. Repository edits go into
+private files. **Use public value** removes an override. **Edit public value**
+changes the public default. **Declare required secret** adds a public key
+with a null value. **Make public** lets you review the value and destination
+before removing the override. You can publish a credential or replace an
+existing default after confirmation. A changed value requires fresh approval.
+Removing the last override deletes the paired private file. An empty
+standalone private file still defines an environment.
 
 **New environment** and **Duplicate environment** default to private.
 Duplicate a shared example as **local** for a personal copy of the current
@@ -129,7 +138,7 @@ A private source always duplicates privately.
 
 **Make private** saves effective values to the local file before deleting the
 shared file. Committing the deletion removes it for teammates. Earlier commits
-and other copies still contain anything previously shared. **Make shared** on
+and other copies still contain anything previously shared. **Make public** on
 a private environment publishes its name and only the checked values. Leave
 everything unchecked to share an empty template. Checked values become readable and enabled, even if they were masked or disabled. Use separate service permissions and credentials for production.
 
@@ -171,11 +180,18 @@ For a credential such as `Custom {{token}}`, the copy stores the prefix
 `{{token}}` still follows the selected environment. Each referenced variable
 is treated as a secret in the collection and its environments.
 
-Select **Keep local** for any other value that should stay private. You can
-clear it to share a flagged variable. Review your choices before confirming. When exporting a linked
-collection to Postman, Conductor includes shared defaults and required
-secret names. It omits private environments and local values. Ordinary collections
-continue to export their stored variables.
+Existing environments and ordinary values start private. Choose **Public**
+for an environment to include its name. For each enabled value choose
+**Public** or **Private**. Mark a private key **Required** to publish just its
+name and a null placeholder. Disabled values stay private. Review destination
+files and confirm any recognized credentials you deliberately make public.
+A [publication revision](../../src-tauri/src/commands/collections/repository/values.rs)
+binds the review to the source content. Conductor writes files and leaves
+commits and pushes to you.
+
+Linked Postman exports include public defaults and required key names.
+Private environments and overrides stay out. Ordinary collections export
+their stored variables, including private values after unlinking.
 
 ## Request And Folder Identity
 
@@ -221,7 +237,7 @@ affected directories between dependent edits and before reporting success.
 | Move an existing folder or edit collection or folder auth | Replace the manifest. Group paths and folder IDs stay stable. |
 | Create, rename, or delete an environment | Edit the corresponding file. Removing a shared file leaves any local file private. |
 | Duplicate an environment with local overrides or import local environment values | Write the local file under the allocated stem, then the shared file. |
-| Make a local value shared | Write the shared default first, then remove the matching local override. If cleanup fails, review the override before using **Use shared value**. |
+| Make a local value shared | Write the shared default first, then remove the matching local override. If cleanup fails, review the override before using **Use public value**. |
 | Edit or reset linked variables, including a test-script batch | Replace each affected private file once. |
 | Transfer a variable between repositories or into or out of global scope | Write or commit the destination before removing the source. |
 | Publish a copy | Validate a staged shared directory and install it with one rename. Then copy private values to the ignored files and link the cache. A retry recognizes the installed manifest ID, fills missing local keys, and finishes linking. |
@@ -241,8 +257,17 @@ An unreadable manifest keeps the last good cache. An unreadable request group
 retains its last good requests, and bad filenames are reported by path while
 other files refresh. Unknown auth and header fields report the offending field.
 An open draft keeps its original revision. If the request disappeared, recover
-the draft before sending or copying cURL with resolved values. The selected
-environment ID is remembered when it disappears temporarily on another branch.
+the draft before sending or copying cURL with resolved values. Use **Compare changes** to review a modified request, reload it, save the
+draft as a new request at the root or overwrite the reviewed revision.
+
+Linking and unlinking remap the active environment. A branch that lacks the
+selected environment leaves the preference intact and blocks Send and
+resolved cURL until the environment returns or you explicitly choose another
+option. Hand-authored environments without `$id` recover their identity by
+checkout path. An unreadable private file blocks using stale credentials for
+both Send and resolved cURL. A refresh triggered by either action or by a
+private environment edit saves its changes with the cache until the next
+workspace refresh can deliver them.
 
 The format and file operations live in
 [repository commands](../../src-tauri/src/commands/collections/repository/mod.rs).

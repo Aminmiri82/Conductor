@@ -7,7 +7,7 @@ export default defineScenario({
   async prepare(ctx) {
     await ctx
       .workspace()
-      .openRepository(ctx.fixture("linkedRepository").path, false, null);
+      .openRepository(ctx.fixture("linkedRepository").path, { kind: "open" });
     await ctx.workspace().refreshRepositories();
   },
   async run(ctx) {

@@ -1,7 +1,7 @@
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { create } from "zustand";
 import { api } from "@/lib/tauri";
-import type { RepositoryPublishScope } from "@/bindings";
+import type { RepositoryOpen } from "@/bindings";
 import {
   applyPathParamRowChanges,
   buildQueryString,
@@ -63,6 +63,7 @@ type WorkspaceState = {
   // False until the first `loadCollections` finishes, even if it failed. The
   // perf harness counts startup until then.
   collectionsLoaded: boolean;
+  refreshingRepositories: boolean;
   error?: string;
   // A folder made by ⌘⇧N, for the sidebar to open in rename once it shows.
   pendingRenameId?: string;
@@ -70,11 +71,8 @@ type WorkspaceState = {
   refreshRepositories: () => Promise<void>;
   openRepository: (
     root: string,
-    create: boolean,
-    source: string | null,
-    preview?: RepositoryPublishScope[],
-    linkExisting?: boolean,
-  ) => Promise<boolean>;
+    action: RepositoryOpen,
+  ) => Promise<string | undefined>;
   relinkRepository: (collectionId: string, root: string) => Promise<void>;
   loadEnvironments: () => Promise<void>;
   importCollection: (path: string) => Promise<void>;
@@ -136,6 +134,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   saving: false,
   sendingRequestIds: new Set(),
   collectionsLoaded: false,
+  refreshingRepositories: false,
 
   loadCollections: async () => {
     set({ error: undefined });
@@ -169,6 +168,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       (collection) => collection.repository,
     );
     if (!linked.length) return;
+    set({ refreshingRepositories: true });
     repositoryRefreshInFlight = api
       .refreshRepositories(linked)
       .then(async (refresh) => {
@@ -179,13 +179,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       .catch((error) => set({ error: String(error) }))
       .finally(() => {
         repositoryRefreshInFlight = undefined;
+        set({ refreshingRepositories: false });
       });
     await repositoryRefreshInFlight;
   },
 
-  openRepository: async (root, create, source, preview, linkExisting) => {
+  openRepository: async (root, action) => {
     const { openRepository } = await import("./repositoryOpen");
-    return openRepository(root, create, source, preview, linkExisting);
+    return openRepository(root, action);
   },
 
   relinkRepository: async (collectionId, root) => {
@@ -564,7 +565,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   saveActiveRequest: async () => {
     // Saving covers everything on screen, so a variable edit still inside
     // its autosave pause lands too.
-    await flushVariableEdits();
+    if (!(await flushVariableEdits())) return;
     const { activeRequestId } = get();
     if (!activeRequestId || get().saving) return;
     const { saveDraft } = await import("./saveDraft");
@@ -586,7 +587,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const state = get();
     const request = getDraft(state.activeRequestId);
     if (!request) return;
-    if (isRemovedDraft(state, request.id)) {
+    if (
+      isRemovedDraft(state, request.id) ||
+      environmentUnavailable(request.collectionId)
+    ) {
       useDraftStore.getState().clearPreview(request.id);
       return;
     }
@@ -614,7 +618,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return false;
     }
     try {
-      await flushVariableEdits();
+      if (includeValues && !(await flushVariableEdits())) return false;
+      if (includeValues) await ensureCurrentContext(request);
       const curl = await api.requestAsCurl(
         request,
         activeEnvironmentIdFor(request.collectionId),
@@ -626,6 +631,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     } catch (error) {
       set({ error: String(error) });
       return false;
+    } finally {
+      if (includeValues && request.repositoryRevision)
+        await refreshAfterAction();
     }
   },
 
@@ -651,16 +659,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     try {
       // Rust reads variables from the database, so one typed a moment ago
       // must be saved first.
-      await flushVariableEdits();
+      if (!(await flushVariableEdits())) return;
+      await ensureCurrentContext(request);
       const response = await api.sendRequest(
         request,
         activeEnvironmentIdFor(request.collectionId),
       );
       useResponseStore.getState().setResponse(request.id, response);
-      finishSending();
     } catch (error) {
-      finishSending();
       if (get().activeRequestId === request.id) set({ error: String(error) });
+    } finally {
+      finishSending();
+      if (request.repositoryRevision) await refreshAfterAction();
     }
     await get().resolveActiveRequest();
   },
@@ -673,6 +683,46 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   setError: (error) => set({ error: String(error) }),
   clearError: () => set({ error: undefined }),
 }));
+
+async function refreshAfterAction() {
+  // A refresh already under way may have started before the command updated the cache.
+  await repositoryRefreshInFlight;
+  await useWorkspaceStore.getState().refreshRepositories();
+}
+
+function environmentUnavailable(collectionId: string) {
+  return Boolean(
+    preferredEnvironmentIdFor(getWorkspaceUiState(), collectionId) &&
+    !activeEnvironmentIdFor(collectionId),
+  );
+}
+
+async function ensureCurrentContext(request: RequestDetail) {
+  if (request.repositoryRevision) await repositoryRefreshInFlight;
+  const state = useWorkspaceStore.getState();
+  if (
+    state.activeRequestId !== request.id ||
+    getDraft(request.id) !== request ||
+    isRemovedDraft(state, request.id)
+  ) {
+    throw new Error("The request changed. Review it and try again.");
+  }
+  if (environmentUnavailable(request.collectionId)) {
+    throw new Error(
+      "The selected environment is unavailable. Choose an environment or explicitly select No environment.",
+    );
+  }
+}
+
+export function remapEnvironment(opened: ImportedCollection, sourceId: string) {
+  const preferred = preferredEnvironmentIdFor(getWorkspaceUiState(), sourceId);
+  if (!preferred) return;
+  const next = opened.environmentIdMap?.[preferred];
+  if (next)
+    useWorkspaceUiStore
+      .getState()
+      .setActiveEnvironmentId(opened.collectionId, next);
+}
 
 function isRemovedDraft(state: WorkspaceState, requestId: string) {
   return (
@@ -701,6 +751,18 @@ export function activeEnvironmentIdFor(collectionId: string) {
       collectionId,
       preferredEnvironmentIdFor(getWorkspaceUiState(), collectionId),
     )?.id ?? null
+  );
+}
+
+export function useUnavailableEnvironment(collectionId: string | undefined) {
+  const preferred = useWorkspaceUiStore((state) =>
+    preferredEnvironmentIdFor(state.workspaceUi, collectionId),
+  );
+  return useWorkspaceStore((state) =>
+    Boolean(
+      preferred &&
+      !availableEnvironment(state.environments, collectionId, preferred),
+    ),
   );
 }
 

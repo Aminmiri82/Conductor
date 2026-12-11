@@ -223,3 +223,31 @@ it("keeps a draft editable when the repository rejects a save", async () => {
   expect(useWorkspaceStore.getState().error).toBe("Repository is read-only");
   expect(useWorkspaceStore.getState().saving).toBe(false);
 });
+
+it("blocks resolved copy when the preferred environment disappeared instead of using global values", async () => {
+  const { useWorkspaceUiStore } = await import("./workspaceUiStore");
+  const original = useWorkspaceUiStore.getState();
+  useWorkspaceUiStore.setState({
+    workspaceUi: {
+      ...original.workspaceUi,
+      activeEnvironmentIds: { repository: "dev" },
+    },
+  });
+  const clipboard: string[] = [];
+  vi.stubGlobal("navigator", {
+    clipboard: { writeText: (text: string) => clipboard.push(text) },
+  });
+  mockIPC((command) => {
+    if (command === "request_as_curl") return "fallback";
+    throw new Error(command);
+  });
+  try {
+    expect(
+      await useWorkspaceStore.getState().copyActiveRequestAsCurl(true),
+    ).toBe(false);
+    expect(clipboard).toEqual([]);
+    expect(useWorkspaceStore.getState().error).toMatch(/environment/i);
+  } finally {
+    useWorkspaceUiStore.setState(original);
+  }
+});

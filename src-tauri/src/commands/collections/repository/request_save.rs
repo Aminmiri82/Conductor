@@ -1,7 +1,7 @@
 use super::{
     apply_edits, cache, file_stamp, format, group, input, lock_root, read_group, read_link,
-    record_watch, refresh_after, refresh_locked, remote_id, Edit, Entity, File, IssueKind,
-    RequestGroup, Watch, MANIFEST, MAX_REPOSITORY_BYTES, REPOSITORY_SIZE_ERROR,
+    record_watch, refresh_after, refresh_locked, remote_id, Delivery, Edit, Entity, File,
+    IssueKind, RequestGroup, Watch, MANIFEST, MAX_REPOSITORY_BYTES, REPOSITORY_SIZE_ERROR,
 };
 use crate::{
     commands::{models::RequestDetail, requests::SaveRequestResult},
@@ -25,10 +25,16 @@ pub(crate) fn save_linked_request(
     let root = Path::new(&link.root);
     let _lock = lock_root(root)?;
     let watch = Watch::read(root)?;
-    let (watch, mut refresh) = if watch.matches(link.watch.as_ref()) {
+    let (watch, mut refresh) = if watch.matches(link.watch.as_ref()) && link.pending.is_none() {
         (Some(watch), None)
     } else {
-        let (changes, watch) = refresh_locked(connection, collection_id, &link, Ok(watch))?;
+        let (changes, watch) = refresh_locked(
+            connection,
+            collection_id,
+            &link,
+            Ok(watch),
+            Delivery::Immediate,
+        )?;
         let refresh = refresh_after(connection, Some((collection_id, changes)))?;
         link = read_link(connection, collection_id)?.expect("locked linked collection");
         (watch, Some(refresh))

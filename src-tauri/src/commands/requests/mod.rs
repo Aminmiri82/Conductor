@@ -12,6 +12,7 @@ use rusqlite::{Connection, Transaction};
 
 use crate::{
     commands::{
+        collections::repository,
         models::{AuthConfig, RequestDetail},
         variables::{load_variable_context, VariableContext},
     },
@@ -30,11 +31,59 @@ pub use store::{
     create_request, duplicate_request, get_request, save_repository_request_as_new, save_request,
 };
 
+#[derive(Clone, Copy)]
 enum RequestPurpose {
     Preview,
     Send,
     CurlTemplate,
     CurlWithValues,
+}
+
+/// Sending and copying resolved cURL must agree even if an external editor
+/// rotated a token since the last workspace refresh.
+fn resolve_for_use(
+    state: &crate::AppState,
+    request: &RequestDetail,
+    environment_id: Option<&str>,
+    purpose: RequestPurpose,
+) -> Result<(VariableContext, resolver::ResolvedRequest), StorageError> {
+    let read_context = |connection: &rusqlite::Connection| {
+        // Placement, inherited auth, variables, and the private file's cache
+        // stamp must come from the same database snapshot.
+        let snapshot = connection.unchecked_transaction()?;
+        let (variables, inherited_auth) =
+            read_request_context(&snapshot, request, environment_id, purpose)?;
+        let resolved = resolver::resolve_request_with_context(request, inherited_auth, &variables);
+        let uses_private = resolved
+            .variable_values
+            .keys()
+            .chain(&resolved.unresolved_variables)
+            .any(|key| variables.relies_on_private_repository_value(key));
+        let uses_linked_variables = request.repository_revision.is_some()
+            && (!resolved.variable_values.is_empty() || !resolved.unresolved_variables.is_empty());
+        let refresh = (uses_private || uses_linked_variables)
+            && repository::private_needs_refresh_for_send(
+                &snapshot,
+                &request.collection_id,
+                environment_id,
+            )?;
+        snapshot.commit()?;
+        Ok((variables, resolved, refresh))
+    };
+    let (mut variables, mut resolved, mut refresh) =
+        state.database.with_read_connection(read_context)?;
+    if refresh {
+        state.database.with_connection(|connection| {
+            repository::refresh_private_for_send(connection, &request.collection_id, environment_id)
+        })?;
+        (variables, resolved, refresh) = state.database.with_read_connection(read_context)?;
+        if refresh {
+            return Err(StorageError::InvalidInput(
+                "A .local.json file changed during resolution. Try again.".into(),
+            ));
+        }
+    }
+    Ok((variables, resolved))
 }
 
 fn request_context(

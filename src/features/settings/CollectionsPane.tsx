@@ -1,3 +1,4 @@
+import { collectionLabel } from "@/features/collections/storageLocation";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { RepositoryPublishScope } from "@/bindings";
 import RepositoryCreateDialog from "@/features/collections/RepositoryCreateDialog";
@@ -35,6 +36,7 @@ import type {
   MethodCount,
 } from "@/features/types";
 import {
+  remapEnvironment,
   showCollection,
   waitForRepositoryRefresh,
   useWorkspaceStore,
@@ -139,15 +141,16 @@ export function CollectionsPane() {
   ) {
     setFileStatus(null);
     try {
-      const fileName = await api.exportPostmanCollection(
+      const result = await api.exportPostmanCollection(
         collection.id,
         includeEnvironments,
       );
-      if (!fileName) return;
+      if (!result) return;
+      const [fileName, exported] = result;
       setFileStatus({
         failed: false,
         text: includeEnvironments
-          ? `Exported ${fileName} and its environments`
+          ? `Exported ${fileName} and ${plural(exported, "environment file")}`
           : `Exported ${fileName}`,
       });
     } catch (error) {
@@ -187,6 +190,12 @@ export function CollectionsPane() {
       event.preventDefault();
     }
     function onKeyDown(event: KeyboardEvent) {
+      if (
+        document.querySelector(
+          '[role="dialog"][data-state="open"]:not([data-settings])',
+        )
+      )
+        return;
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey) return;
       // In a text field (the rename) these keep their editing meaning, such
       // as Ctrl+E for line end and ⌘⌫ for delete to line start.
@@ -257,7 +266,7 @@ export function CollectionsPane() {
               title="All"
               items={collections.map((collection) => ({
                 id: collection.id,
-                name: collection.name,
+                name: collectionLabel(collection, collections),
                 markTitle:
                   collection.id === activeCollectionId
                     ? "Open in the sidebar"
@@ -284,6 +293,7 @@ export function CollectionsPane() {
           ) : null}
           <CollectionDetail
             key={selected.id}
+            onLinked={select}
             collection={selected}
             stats={stats.get(selected.id)}
             renaming={renaming}
@@ -345,6 +355,7 @@ export function CollectionsPane() {
 }
 
 function CollectionDetail({
+  onLinked,
   collection,
   stats,
   renaming,
@@ -358,6 +369,7 @@ function CollectionDetail({
   onCreate,
   onImport,
 }: {
+  onLinked: (id: string) => void;
   collection: CollectionSummary;
   stats: CollectionStats | undefined;
   renaming: boolean;
@@ -391,7 +403,10 @@ function CollectionDetail({
 
   const requestCount =
     profile?.methods.reduce((sum, entry) => sum + entry.count, 0) ?? 0;
-  const environmentCount = profile?.environments.length;
+  const environmentCount = profile?.environments.filter(
+    (env) => !env.private,
+  ).length;
+  const refreshing = useWorkspaceStore((state) => state.refreshingRepositories);
   const repository = collection.repository;
   const [setup, setSetup] = useState<{
     root: string;
@@ -430,6 +445,7 @@ function CollectionDetail({
         collection.id,
         deleteFromRoot,
       );
+      remapEnvironment(result, collection.id);
       setUnlinkRoot(undefined);
       if (warning) setLinkMessage(warning);
       if (active) await showCollection(result, approved);
@@ -449,7 +465,7 @@ function CollectionDetail({
 
   return (
     <div className="min-w-0">
-      <div className="mb-3 -ml-2 flex min-h-8 items-center gap-2.5">
+      <div className="mb-3 -ml-2 flex min-h-8 flex-wrap items-center gap-2.5">
         <EditableTitle
           name={collection.name}
           label="Collection name"
@@ -509,7 +525,11 @@ function CollectionDetail({
                   <Download />
                   <ExportOption
                     title="Collection"
-                    detail=".postman_collection.json"
+                    detail={
+                      repository
+                        ? "Public values only"
+                        : "Includes stored variables"
+                    }
                   />
                   <DropdownMenuShortcut>⌘E</DropdownMenuShortcut>
                 </DropdownMenuItem>
@@ -524,8 +544,10 @@ function CollectionDetail({
                       environmentCount === undefined
                         ? "Loading…"
                         : environmentCount
-                          ? `also ${plural(environmentCount, "environment file")}, secrets included`
-                          : "No environments to export"
+                          ? `${plural(environmentCount, "environment file")} · ${repository ? "Public values only" : "Includes private values"}`
+                          : repository
+                            ? "No public environments"
+                            : "No environments to export"
                     }
                   />
                 </DropdownMenuItem>
@@ -551,26 +573,82 @@ function CollectionDetail({
         )}
       </div>
 
-      <div className="mb-3 flex min-w-0 items-center gap-3 text-xs text-[var(--app-dim)]">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={working}
-          onClick={() => {
-            if (repository) {
-              setLinkMessage(undefined);
-              setUnlinkRoot(repository.root);
-            } else void changeLink();
-          }}
-        >
-          {repository ? "Unlink from repository…" : "Link to repository…"}
-        </Button>
-        {repository && (
-          <span className="truncate" title={repository.root}>
-            {repository.root}
-          </span>
+      <section
+        aria-label="Storage"
+        className="mb-4 border-y border-[var(--app-line)] py-3 text-xs"
+      >
+        <h3 className="font-medium">
+          Storage · {repository ? "Repository" : "On this device"}
+        </h3>
+        <p className="mt-1 select-text wrap-anywhere text-[var(--app-dim)]">
+          {repository
+            ? repository.root + "/.conductor"
+            : "Requests and variables are stored in Conductor."}
+        </p>
+        {repository?.issue && (
+          <p
+            role="status"
+            className="mt-2 max-h-24 overflow-auto text-amber-300 whitespace-pre-line wrap-anywhere"
+          >
+            {repository.issue}
+          </p>
         )}
-      </div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {repository && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={working || refreshing}
+                onClick={() =>
+                  void useWorkspaceStore.getState().refreshRepositories()
+                }
+              >
+                {refreshing ? "Refreshing…" : "Refresh"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={working || refreshing}
+                onClick={async () => {
+                  setWorking(true);
+                  setLinkMessage(undefined);
+                  try {
+                    const root = await open({
+                      directory: true,
+                      multiple: false,
+                      title: "Locate repository folder",
+                    });
+                    if (root)
+                      await useWorkspaceStore
+                        .getState()
+                        .relinkRepository(collection.id, root);
+                  } catch (error) {
+                    setLinkMessage(String(error));
+                  } finally {
+                    setWorking(false);
+                  }
+                }}
+              >
+                Locate folder…
+              </Button>
+            </>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={working || refreshing}
+            onClick={() => {
+              if (repository) {
+                setLinkMessage(undefined);
+                setUnlinkRoot(repository.root);
+              } else void changeLink();
+            }}
+          >
+            {repository ? "Unlink from repository…" : "Link to repository…"}
+          </Button>
+        </div>
+      </section>
       {unlinkRoot ? (
         <UnlinkDialog
           name={collection.name}
@@ -592,7 +670,10 @@ function CollectionDetail({
         <RepositoryCreateDialog
           root={setup.root}
           initial={{ id: collection.id, preview: setup.preview }}
-          onClose={() => setSetup(undefined)}
+          onClose={(id) => {
+            setSetup(undefined);
+            if (id) onLinked(id);
+          }}
         />
       )}
 
@@ -727,7 +808,7 @@ function ExportOption({ title, detail }: { title: string; detail: string }) {
   return (
     <span className="min-w-0">
       <span className="block text-xs">{title}</span>
-      <span className="block truncate text-[11px] text-[var(--app-dim)]">
+      <span className="block whitespace-normal text-[11px] text-[var(--app-dim)]">
         {detail}
       </span>
     </span>
@@ -897,8 +978,9 @@ function UnlinkDialog({
         <DialogHeader>
           <DialogTitle>Unlink “{name}”?</DialogTitle>
           <DialogDescription>
-            Conductor will keep your requests and current values in a local
-            collection. Local exports can include private values.
+            Conductor will keep the last loaded requests and values on this
+            device. Refresh first to include recent file edits. Local exports
+            can include private values.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2 rounded-md border p-3 text-xs">

@@ -63,6 +63,7 @@ pub fn create_collection(
         .with_connection(|connection| add_collection(connection, &name))?;
     Ok(state.database.with_read_connection(|connection| {
         Ok(ImportedCollection {
+            environment_id_map: Default::default(),
             collections: read_collections(connection)?,
             tree: Vec::new(),
             collection_id,
@@ -175,14 +176,14 @@ fn remove_collection(connection: &Connection, collection_id: &str) -> Result<(),
 
 fn read_collections(connection: &Connection) -> Result<Vec<CollectionSummary>, StorageError> {
     let mut statement = connection.prepare(
-        "SELECT c.id, c.name, r.root, r.issue FROM collections c
+        "SELECT c.id, c.name, r.root, r.issue, r.watch_stamp IS NULL FROM collections c
              LEFT JOIN repository_links r ON r.collection_id = c.id ORDER BY c.updated_at DESC",
     )?;
     let rows = statement.query_map([], |row| {
         Ok(CollectionSummary {
             id: row.get(0)?,
             name: row.get(1)?,
-            repository: repository::summary_link(row.get(2)?, row.get(3)?),
+            repository: repository::summary_link(row.get(2)?, row.get(3)?, row.get(4)?),
         })
     })?;
 

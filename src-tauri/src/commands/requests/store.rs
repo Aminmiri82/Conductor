@@ -570,7 +570,8 @@ mod tests {
                     ],
                 )
                 .unwrap();
-            let preview = repository::publish_preview(connection, &source).unwrap();
+            let mut preview = repository::publish_preview(connection, &source).unwrap();
+            preview[1].private_environment = false;
             let link =
                 repository::connect(connection, &root.0, true, Some((&source, &preview))).unwrap();
             let CollectionNodeKind::Folder { children } = &link.tree[0].kind else {

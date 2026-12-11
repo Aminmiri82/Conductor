@@ -16,8 +16,8 @@ it("preserves an unsaved local draft when the user cancels opening a repository"
 
   try {
     await expect(
-      useWorkspaceStore.getState().openRepository("/repo", false, null),
-    ).resolves.toBe(false);
+      useWorkspaceStore.getState().openRepository("/repo", { kind: "open" }),
+    ).resolves.toBeUndefined();
     expect(useWorkspaceStore.getState().tabs).toEqual(tabs);
     expect(useWorkspaceStore.getState().activeCollectionId).toBe("local");
   } finally {
@@ -49,8 +49,13 @@ it.each([false, true])(
 
     try {
       await expect(
-        useWorkspaceStore.getState().openRepository("/repo", create, null),
-      ).resolves.toBe(create);
+        useWorkspaceStore
+          .getState()
+          .openRepository(
+            "/repo",
+            create ? { kind: "create" } : { kind: "open" },
+          ),
+      ).resolves.toBe(create ? "repo" : undefined);
       expect(useWorkspaceStore.getState().tabs).toEqual(tabs);
       expect(useWorkspaceStore.getState().activeCollectionId).toBe("local");
       expect(useWorkspaceStore.getState().environments).toEqual(environments);
