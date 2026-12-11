@@ -57,6 +57,7 @@ export const commands = {
 	inspectRepository: (root: string) => __TAURI_INVOKE<boolean>("inspect_repository", { root }),
 	openRepository: (root: string, create: boolean, sourceCollectionId: string | null, preview: RepositoryPublishScope[] | null) => __TAURI_INVOKE<ImportedCollection>("open_repository", { root, create, sourceCollectionId, preview }),
 	previewRepositoryPublish: (sourceCollectionId: string) => __TAURI_INVOKE<RepositoryPublishScope[]>("preview_repository_publish", { sourceCollectionId }),
+	previewVariableShare: (target: VariableTarget, key: string) => __TAURI_INVOKE<SharePreview>("preview_variable_share", { target, key }),
 	refreshRepositories: (linkedCollections: CollectionSummary[]) => __TAURI_INVOKE<RepositoryRefresh>("refresh_repositories", { linkedCollections }),
 	relinkRepository: (collectionId: string, root: string) => __TAURI_INVOKE<CollectionSummary[]>("relink_repository", { collectionId, root }),
 	saveRepositoryRequestAsNew: (request: RequestDetail) => __TAURI_INVOKE<CreateRequestResult>("save_repository_request_as_new", { request }),
@@ -408,7 +409,15 @@ export type SendRequestResult = {
 	variableWarnings: string[],
 };
 
-export type SharedVariableChange = { kind: "value"; previous: string; value: string } | { kind: "requiredSecret" };
+export type SharePreview = {
+	destination: string,
+	key: string,
+	value: string,
+	required: boolean,
+	sensitive: boolean,
+};
+
+export type SharedVariableChange = { kind: "value"; previous: string; value: string } | { kind: "requiredSecret" } | { kind: "makeShared"; preview: SharePreview };
 
 /**
  *  What one editor changed in one target: keys to set and keys to remove.

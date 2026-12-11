@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::{
     commands::models::{
-        RepositoryPublishScope, SharedVariableChange, VariableChange, VariableEntry,
+        RepositoryPublishScope, SharePreview, SharedVariableChange, VariableChange, VariableEntry,
         VariableOrigin, VariablePresentation, VariableRemoval, VariableTarget,
     },
     storage::StorageError,
@@ -919,6 +919,80 @@ pub(crate) fn read_shared(
         .ok_or_else(|| input(format!("No shared value for {key:?}.")))
 }
 
+struct Promotion {
+    preview: SharePreview,
+    bytes: Option<Vec<u8>>,
+    local: LocalValues,
+}
+
+fn local_scope(path: &str) -> Option<&str> {
+    (path != MANIFEST).then(|| environment_stem(path))
+}
+
+// Only an explicit promotion reads all saved auth. Recheck disk on confirmation
+// so a new credential reference cannot slip past an earlier preview.
+fn promotion(
+    target: &Target,
+    path: &str,
+    shared: &Shared,
+    key: &str,
+) -> Result<Promotion, StorageError> {
+    if shared.values.contains_key(key) {
+        return Err(input(
+            "A shared value already exists. Refresh and use Edit shared value.",
+        ));
+    }
+    let (bytes, local) = read_document(&target.root)?;
+    let (value, enabled, sensitive) = local
+        .entries(local_scope(path))
+        .and_then(|entries| entries.get(key))
+        .ok_or_else(|| input("Save the local variable before sharing it."))?
+        .fields();
+    let required = shared.secrets.contains(key);
+    if !enabled || (required && value.is_empty()) {
+        return Err(input(
+            "Enable the variable and fill in any missing secret before sharing.",
+        ));
+    }
+    let (files, _, issues) = super::scan(
+        &target.root,
+        Some(&target.manifest_id),
+        &Default::default(),
+        &Default::default(),
+    )?;
+    if !issues.is_empty() {
+        return Err(input("Resolve repository issues before sharing a local value. Conductor could not verify all credentials."));
+    }
+    if credential_keys(&files).contains(key) {
+        return Err(input("This variable is used in authentication or a credential header. Its value must stay local."));
+    }
+    Ok(Promotion {
+        preview: SharePreview {
+            destination: target
+                .root
+                .join(".conductor")
+                .join(path)
+                .display()
+                .to_string(),
+            key: key.into(),
+            value: value.into(),
+            required,
+            sensitive,
+        },
+        bytes,
+        local,
+    })
+}
+
+pub(crate) fn preview_share(
+    connection: &Connection,
+    target: &Target,
+    key: &str,
+) -> Result<SharePreview, StorageError> {
+    let (path, _, shared) = shared_file(connection, target)?;
+    Ok(promotion(target, &path, &shared, key)?.preview)
+}
+
 pub(crate) fn edit_shared(
     connection: &Connection,
     target: &Target,
@@ -932,7 +1006,20 @@ pub(crate) fn edit_shared(
     let _lock = lock_root(&target.root)?;
     let (path, bytes, before) = shared_file(connection, target)?;
     let mut after = before.clone();
+    let mut cleanup = None;
     match change {
+        SharedVariableChange::MakeShared { preview } => {
+            let current = promotion(target, &path, &before, key)?;
+            if current.preview != preview {
+                return Err(input(
+                    "The variable or destination changed. Review it again before sharing.",
+                ));
+            }
+            check_private(&target.root, &[LOCAL])?;
+            after.secrets.remove(key);
+            after.values.insert(key.into(), preview.value);
+            cleanup = Some(current);
+        }
         SharedVariableChange::Value { previous, value } => {
             if before.secrets.contains(key) {
                 return Err(input(format!(
@@ -960,7 +1047,15 @@ pub(crate) fn edit_shared(
     }
     let next = update_json(&bytes, &before, &after)?;
     format::replace(&target.root, &path, Some(&bytes), Some(&next))?;
-    format::sync_directories(&target.root, [path.as_str()])
+    format::sync_directories(&target.root, [path.as_str()])?;
+    // Install the default first. A failed cleanup leaves a recoverable override.
+    if let Some(current) = cleanup {
+        let mut next = current.local.clone();
+        next.entries_mut(local_scope(&path)).remove(key);
+        write(&target.root, current.bytes.as_deref(), &current.local, &next)
+            .map_err(|_| input("The shared value was saved, but the local override could not be removed. Refresh and review it before choosing Use shared value."))?;
+    }
+    Ok(())
 }
 
 fn environment_paths(
@@ -1223,7 +1318,7 @@ fn credential_keys(files: &Files) -> BTreeSet<String> {
                         .headers
                         .iter()
                         .filter_map(format::header_credential)
-                        .filter_map(format::variable_reference),
+                        .flat_map(format::credential_keys),
                 );
             }
             Entity::Environment(_) => {}
@@ -1233,7 +1328,7 @@ fn credential_keys(files: &Files) -> BTreeSet<String> {
 }
 
 fn auth_keys(auth: &crate::commands::models::AuthConfig) -> impl Iterator<Item = &str> {
-    format::auth_credentials(auth).filter_map(|(_, value)| format::variable_reference(value))
+    format::auth_credentials(auth).flat_map(|(_, value)| format::credential_keys(value))
 }
 
 fn source_values(
@@ -1338,8 +1433,19 @@ pub(super) fn publish_local(
     connection: &Connection,
     source: &str,
     files: &Files,
+    inline: BTreeMap<String, String>,
 ) -> Result<LocalValues, StorageError> {
     let mut local = LocalValues::default();
+    let Entity::Manifest(manifest) = &files[MANIFEST].entity else {
+        unreachable!()
+    };
+    for (key, value) in inline {
+        if manifest.secrets.contains(&key) {
+            local
+                .collection
+                .insert(key, LocalValue::new(value, true, true));
+        }
+    }
     for (environment, values, secrets) in shared_scopes(files) {
         let entries = local.entries_mut(environment.map(|environment| environment.stem));
         for (key, value) in source_values(

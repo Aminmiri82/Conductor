@@ -357,3 +357,114 @@ fn declaring_a_required_secret_writes_only_its_name_and_rejects_a_shared_value()
     assert_eq!(row.key, "apiToken");
     assert!(row.value.is_empty() && row.sensitive && !row.enabled);
 }
+
+#[test]
+fn promoting_a_local_value_updates_only_its_scope_and_removes_the_override() {
+    let root = Scratch::new();
+    let mut connection = test_connection();
+    let link = connect(&mut connection, &root.0, true, None).unwrap();
+    let environment = VariableTarget::Environment {
+        environment_id: add_environment(&mut connection, &link.collection_id, "Development"),
+    };
+    let collection = VariableTarget::Collection {
+        collection_id: link.collection_id,
+    };
+    let directory = root.0.join(".conductor");
+    let local = directory.join("local.json");
+    fs::write(&local, br#"{"collection":{"region":"west","neighbor":"keep"},"environments":{"development":{"region":"east"}}}"#).unwrap();
+    let target = values::target(&connection, &environment).unwrap().unwrap();
+    values::edit_shared(
+        &connection,
+        &target,
+        "region",
+        SharedVariableChange::RequiredSecret,
+    )
+    .unwrap();
+    refresh_all(&mut connection).unwrap();
+    for (scope, value, path, required) in [
+        (&collection, "west", "collection.json", false),
+        (&environment, "east", "environments/development.json", true),
+    ] {
+        let target = values::target(&connection, scope).unwrap().unwrap();
+        let preview = values::preview_share(&connection, &target, "region").unwrap();
+        assert!(preview.destination.ends_with(path));
+        assert_eq!(preview.value, value);
+        assert_eq!(preview.required, required);
+        values::edit_shared(
+            &connection,
+            &target,
+            "region",
+            SharedVariableChange::MakeShared { preview },
+        )
+        .unwrap();
+        refresh_all(&mut connection).unwrap();
+        let row = read_variables(&connection, scope)
+            .unwrap()
+            .into_iter()
+            .find(|row| row.key == "region")
+            .unwrap();
+        assert_eq!(
+            row.origin,
+            Some(crate::commands::models::VariableOrigin::Shared)
+        );
+        assert_eq!(row.value, value);
+        assert_eq!(row.required_secret, Some(false));
+        let shared: serde_json::Value =
+            serde_json::from_slice(&fs::read(directory.join(path)).unwrap()).unwrap();
+        assert_eq!(shared["values"]["region"], value);
+        assert!(shared.get("secrets").is_none());
+        let remaining = fs::read_to_string(&local).unwrap();
+        assert!(!remaining.contains(value));
+        assert!(remaining.contains("keep"));
+        if !required {
+            assert!(remaining.contains("east"));
+        }
+    }
+}
+
+#[test]
+fn promotion_rechecks_the_local_value_and_new_auth_references_before_writing() {
+    let root = Scratch::new();
+    let mut connection = test_connection();
+    let link = connect(&mut connection, &root.0, true, None).unwrap();
+    let environment = VariableTarget::Environment {
+        environment_id: add_environment(&mut connection, &link.collection_id, "Development"),
+    };
+    let target = values::target(&connection, &environment).unwrap().unwrap();
+    let directory = root.0.join(".conductor");
+    let local = directory.join("local.json");
+    let shared = directory.join("environments/development.json");
+    let original = fs::read(&shared).unwrap();
+    fs::write(
+        &local,
+        br#"{"environments":{"development":{"region":"west"}}}"#,
+    )
+    .unwrap();
+    let preview = values::preview_share(&connection, &target, "region").unwrap();
+    let rotated = br#"{"environments":{"development":{"region":"east"}}}"#;
+    fs::write(&local, rotated).unwrap();
+    assert!(values::edit_shared(
+        &connection,
+        &target,
+        "region",
+        SharedVariableChange::MakeShared { preview }
+    )
+    .is_err());
+    let preview = values::preview_share(&connection, &target, "region").unwrap();
+    let manifest = directory.join("collection.json");
+    let mut data: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    data["auth"] = serde_json::json!({"authType":"apikey","value":"{{prefix}}{{region}}"});
+    fs::write(&manifest, serde_json::to_vec(&data).unwrap()).unwrap();
+    let error = values::edit_shared(
+        &connection,
+        &target,
+        "region",
+        SharedVariableChange::MakeShared { preview },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("authentication"));
+    assert!(values::preview_share(&connection, &target, "region").is_err());
+    assert_eq!(fs::read(local).unwrap(), rotated);
+    assert_eq!(fs::read(shared).unwrap(), original);
+}

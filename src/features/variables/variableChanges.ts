@@ -101,6 +101,7 @@ export function requestVariableRows(
             ? "environment"
             : "collection";
     return {
+      ...variable,
       key,
       value: variable?.value ?? "",
       scope,

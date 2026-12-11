@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::storage::StorageError;
 
 use super::{
+    credentials::Credentials,
     folder_id,
     format::{self, Environment, Folder, Manifest, Request},
     local_id, remote_id, values, Changes, RepositoryRequestChange,
@@ -301,6 +302,7 @@ fn project_request(
     id: &str,
     previous: Option<Placement<'_>>,
     collection_name: Option<&str>,
+    credentials: Option<&mut Credentials>,
 ) -> Result<Request, StorageError> {
     let parent_node_id: Option<String> = row.get(1)?;
     let parent_id = parent_node_id.as_deref().map(|id| remote_id(id).into());
@@ -328,6 +330,9 @@ fn project_request(
         pre_request_script: decode_optional(row.get(13)?)?,
         test_script: decode_optional(row.get(14)?)?,
     };
+    if let Some(credentials) = credentials {
+        credentials.request(&mut request);
+    }
     if let Err(error) = format::validate_request(&mut request) {
         let folder: Option<String> = connection
             .query_row(
@@ -364,7 +369,12 @@ pub(super) fn project_one_request(
     let row = rows
         .next()?
         .ok_or_else(|| super::input("The request was removed."))?;
-    project_request(row, connection, id, Some(previous), None)
+    project_request(row, connection, id, Some(previous), None, None)
+}
+
+pub(super) enum Projection<'a> {
+    Publish(&'a mut Credentials),
+    Linked(&'a Path),
 }
 
 pub(super) fn project(
@@ -372,8 +382,12 @@ pub(super) fn project(
     collection_id: &str,
     manifest_id: &str,
     stored: &StoredFiles,
-    mut root: Option<&Path>,
+    target: Projection<'_>,
 ) -> Result<Files, StorageError> {
+    let (mut root, mut credentials) = match target {
+        Projection::Publish(credentials) => (None, Some(credentials)),
+        Projection::Linked(root) => (Some(root), None),
+    };
     let (name, auth): (String, Option<String>) = connection.query_row(
         "SELECT name, auth_json FROM collections WHERE id = ?",
         [collection_id],
@@ -401,7 +415,14 @@ pub(super) fn project(
                 .get(&request_key(remote_id(&id)))
                 .map(|file| serde_json::from_slice(&file.contents))
                 .transpose()?;
-            let request = project_request(row, connection, &id, placement, Some(&manifest.name))?;
+            let request = project_request(
+                row,
+                connection,
+                &id,
+                placement,
+                Some(&manifest.name),
+                credentials.as_deref_mut(),
+            )?;
             put_request(&mut files, request)?;
         } else {
             let id: String = row.get(0)?;
@@ -414,6 +435,13 @@ pub(super) fn project(
                 auth: format::project_auth(decode_optional(row.get(4)?)?),
             });
         }
+    }
+    if let Some(credentials) = credentials {
+        credentials.auth(&manifest.name, collection_id, &mut manifest.auth);
+        for folder in &mut manifest.folders {
+            credentials.auth(&folder.name, &folder.id, &mut folder.auth);
+        }
+        manifest.secrets.extend(credentials.values.keys().cloned());
     }
     let folder_ids: HashSet<_> = manifest
         .folders

@@ -135,10 +135,7 @@ export function RequestUrlBar({
           <SendHorizontal className="size-3.5" />
           {sending ? "Sending" : "Send"}
         </Button>
-        <SendMenu
-          onCopyCurl={onCopyCurl}
-          requestRemoved={requestRemoved}
-        />
+        <SendMenu onCopyCurl={onCopyCurl} requestRemoved={requestRemoved} />
       </div>
     </div>
   );

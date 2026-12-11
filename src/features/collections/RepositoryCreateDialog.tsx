@@ -1,3 +1,4 @@
+import { LockKeyhole } from "lucide-react";
 import { useState } from "react";
 import type { RepositoryPublishScope } from "@/bindings";
 import { Button } from "@/components/ui/button";
@@ -48,23 +49,22 @@ export default function RepositoryCreateDialog({
     }
   }
 
-  function requireSecret(environmentId: string | null, key: string) {
-    if (!preview) return;
-    setPreview(
-      preview.map((scope) =>
-        scope.environmentId === environmentId
-          ? {
-              ...scope,
-              sharedKeys: scope.sharedKeys.filter((shared) => shared !== key),
-              secretKeys: [...scope.secretKeys, key],
-            }
-          : scope,
-      ),
-    );
-  }
-
-  async function create() {
-    if (source !== "empty" && !preview) return;
+  async function create(form: HTMLFormElement) {
+    if (busy || (source !== "empty" && !preview)) return;
+    const choices = new FormData(form);
+    const approved = preview?.map((scope) => {
+      const local = new Set(
+        choices.getAll(scope.environmentId ?? "collection"),
+      );
+      return {
+        ...scope,
+        sharedKeys: scope.sharedKeys.filter((key) => !local.has(key)),
+        secretKeys: [
+          ...scope.secretKeys,
+          ...scope.sharedKeys.filter((key) => local.has(key)),
+        ],
+      };
+    });
     setOperation("create");
     setError(undefined);
     try {
@@ -73,7 +73,7 @@ export default function RepositoryCreateDialog({
           root,
           true,
           source === "empty" ? null : source,
-          preview,
+          approved,
         )
       ) {
         onClose();
@@ -94,136 +94,103 @@ export default function RepositoryCreateDialog({
     >
       <DialogContent
         showCloseButton={false}
-        className="border border-[var(--app-line)] bg-[var(--app-panel)] text-[var(--app-text)]"
+        className="block overflow-hidden border border-[var(--app-line)] bg-[var(--app-panel)] p-0 text-[var(--app-text)] sm:max-w-lg"
       >
         <form
-          className="space-y-3"
+          className="flex max-h-[calc(100dvh-2rem)] flex-col"
           onSubmit={(event) => {
             event.preventDefault();
-            void create();
+            void create(event.currentTarget);
           }}
         >
-          <DialogTitle className="text-sm">
-            Set up repository collection
-          </DialogTitle>
-          <DialogDescription className="text-xs">
-            Create <code>.conductor</code> in
-            <span className="mt-1 block wrap-break-word" title={root}>
-              {root}
-            </span>
-          </DialogDescription>
-          <Select
-            value={source}
-            onValueChange={(value) => void review(value)}
-            disabled={busy}
-          >
-            <SelectTrigger
-              aria-label="Collection to share"
-              className="w-full text-xs"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="empty">
-                Start with an empty collection
-              </SelectItem>
-              {collections
-                .filter((collection) => !collection.repository)
-                .map((collection) => (
-                  <SelectItem key={collection.id} value={collection.id}>
-                    Copy {collection.name}
-                  </SelectItem>
-                ))}
-            </SelectContent>
-          </Select>
-          {source !== "empty" && (
-            <p className="text-xs text-[var(--app-dim)]">
-              Request definitions and shared values go in Git. Required secrets
-              keep their values in <code>.conductor/local.json</code>. Review
-              free-form fields and custom headers before committing.
-            </p>
-          )}
-          {operation === "preview" && (
-            <p role="status" className="text-xs text-[var(--app-dim)]">
-              Reviewing variables…
-            </p>
-          )}
-          {preview && (
-            <div className="max-h-60 space-y-3 overflow-y-auto rounded-md border border-[var(--app-line)] p-2 text-xs">
-              {preview.map((scope) => (
-                <section key={scope.environmentId ?? "collection"}>
-                  <h3 className="mb-1 font-medium">
-                    {scope.environmentId === null ? "Collection" : scope.name}
-                  </h3>
-                  {!scope.sharedKeys.length && !scope.secretKeys.length ? (
-                    <p className="text-[var(--app-dim)]">
-                      No shared values or required secrets
-                    </p>
-                  ) : (
-                    <ul className="space-y-1">
-                      {[
-                        ...scope.sharedKeys.map((key) => ({
-                          key,
-                          shared: true,
-                        })),
-                        ...scope.secretKeys.map((key) => ({
-                          key,
-                          shared: false,
-                        })),
-                      ].map(({ key, shared }) => (
-                        <li
-                          key={key}
-                          className="flex min-h-6 items-center gap-2"
-                        >
-                          <code className="min-w-0 flex-1 wrap-break-word">
-                            {key}
-                          </code>
-                          <span className="text-[var(--app-dim)]">
-                            {shared ? "Shared value" : "Required secret"}
-                          </span>
-                          {shared && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              className="h-6 px-1.5 text-xs"
-                              aria-label={`Require secret for ${key}`}
-                              disabled={busy}
-                              onClick={() =>
-                                requireSecret(scope.environmentId, key)
-                              }
-                            >
-                              Require secret
-                            </Button>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-              ))}
+          <div className="min-h-0 space-y-3 overflow-y-auto p-4 wrap-anywhere">
+            <div className="space-y-1">
+              <DialogTitle className="text-sm">
+                Set up repository collection
+              </DialogTitle>
+              <DialogDescription className="text-xs text-[var(--app-dim)]">
+                <code>{root}/.conductor</code>
+              </DialogDescription>
             </div>
-          )}
-          {error ? (
-            <p
-              role="alert"
-              className="wrap-break-word text-xs text-destructive"
+            <Select
+              value={source}
+              onValueChange={(value) => void review(value)}
+              disabled={busy}
             >
-              {error}
-            </p>
-          ) : null}
-          <DialogFooter className="border-[var(--app-line)] bg-transparent">
-            {error && source !== "empty" && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                onClick={() => void review(source)}
+              <SelectTrigger
+                aria-label="Collection to share"
+                className="w-full min-w-0 text-xs *:data-[slot=select-value]:truncate"
               >
-                Refresh preview
-              </Button>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent
+                position="popper"
+                className="w-(--radix-select-trigger-width)"
+              >
+                <SelectItem value="empty">
+                  Start with an empty collection
+                </SelectItem>
+                {collections
+                  .filter((collection) => !collection.repository)
+                  .map((collection) => (
+                    <SelectItem
+                      key={collection.id}
+                      value={collection.id}
+                      className="wrap-anywhere"
+                    >
+                      Copy {collection.name}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+            {source !== "empty" && (
+              <p className="text-xs text-[var(--app-dim)]">
+                Your original collection stays unchanged. Conductor replaces
+                inline credentials with variables and keeps secret values in the
+                ignored
+                <code> local.json</code> file.
+              </p>
             )}
+            {operation === "preview" && (
+              <p role="status" className="text-xs text-[var(--app-dim)]">
+                Reviewing variables…
+              </p>
+            )}
+            {preview && (
+              <>
+                <div className="divide-y divide-[var(--app-line)] rounded-md border border-[var(--app-line)] text-xs">
+                  {preview.map((scope) => (
+                    <ScopeReview
+                      key={scope.environmentId ?? "collection"}
+                      scope={scope}
+                      disabled={busy}
+                    />
+                  ))}
+                </div>
+                <p className="text-xs text-[var(--app-dim)]">
+                  Requests and shared values go into Git. Check URLs, bodies,
+                  scripts and custom headers for secrets before committing.
+                </p>
+              </>
+            )}
+            {error && (
+              <div role="alert" className="space-y-2 text-xs">
+                <p className="text-destructive">{error}</p>
+                {source !== "empty" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void review(source)}
+                  >
+                    Refresh preview
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+          <DialogFooter className="m-0 shrink-0 flex-row flex-wrap justify-end border-[var(--app-line)] bg-transparent p-3">
             <Button
               type="button"
               variant="ghost"
@@ -240,11 +207,58 @@ export default function RepositoryCreateDialog({
             >
               {operation === "create"
                 ? "Creating…"
-                : "Create repository collection"}
+                : source === "empty"
+                  ? "Create collection"
+                  : "Create copy"}
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ScopeReview({
+  scope,
+  disabled,
+}: {
+  scope: RepositoryPublishScope;
+  disabled: boolean;
+}) {
+  const name = scope.environmentId ?? "collection";
+  return (
+    <section className="space-y-1 p-3">
+      <h3 className="mb-2 font-medium">
+        {scope.environmentId === null ? "Collection" : scope.name}
+      </h3>
+      {!scope.sharedKeys.length && !scope.secretKeys.length && (
+        <p className="text-[var(--app-dim)]">No variables</p>
+      )}
+      {scope.sharedKeys.map((key) => (
+        <label
+          key={key}
+          className="flex min-h-6 cursor-pointer items-center gap-2"
+        >
+          <code className="min-w-0 flex-1">{key}</code>
+          <input
+            type="checkbox"
+            className="peer accent-[var(--app-accent)]"
+            name={name}
+            value={key}
+            disabled={disabled}
+          />
+          <span className="text-[var(--app-dim)] peer-checked:text-[var(--app-text)]">
+            Keep local
+          </span>
+        </label>
+      ))}
+      {scope.secretKeys.map((key) => (
+        <div key={key} className="flex min-h-6 items-center gap-2">
+          <code className="min-w-0 flex-1">{key}</code>
+          <LockKeyhole className="size-3 text-[var(--app-dim)]" />
+          <span className="text-[var(--app-dim)]">Required secret</span>
+        </div>
+      ))}
+    </section>
   );
 }

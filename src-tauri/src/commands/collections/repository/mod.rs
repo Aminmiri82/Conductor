@@ -1,4 +1,5 @@
 mod cache;
+mod credentials;
 mod format;
 mod group;
 mod request_save;
@@ -278,8 +279,14 @@ pub(crate) fn publish_preview(
     connection: &Connection,
     source: &str,
 ) -> Result<Vec<RepositoryPublishScope>, StorageError> {
-    let (_, preview) = publish_projection(connection, source, &Uuid::new_v4().to_string(), None)?;
-    Ok(preview)
+    let projection = publish_projection(connection, source, &Uuid::new_v4().to_string(), None)?;
+    Ok(projection.scopes)
+}
+
+struct Publication {
+    files: Files,
+    scopes: Vec<RepositoryPublishScope>,
+    credentials: credentials::Credentials,
 }
 
 fn publish_projection(
@@ -287,13 +294,24 @@ fn publish_projection(
     source: &str,
     manifest_id: &str,
     approved: Option<&[RepositoryPublishScope]>,
-) -> Result<(Files, Vec<RepositoryPublishScope>), StorageError> {
+) -> Result<Publication, StorageError> {
     if linked(connection, source)? {
         return Err(input("Choose a local collection to publish."));
     }
-    let mut files = cache::project(connection, source, manifest_id, &StoredFiles::new(), None)?;
+    let mut credentials = credentials::Credentials::new(connection, source)?;
+    let mut files = cache::project(
+        connection,
+        source,
+        manifest_id,
+        &StoredFiles::new(),
+        cache::Projection::Publish(&mut credentials),
+    )?;
     let scopes = values::share_source(connection, source, &mut files, approved)?;
-    Ok((files, scopes))
+    Ok(Publication {
+        files,
+        scopes,
+        credentials,
+    })
 }
 
 #[tauri::command(async)]
@@ -357,6 +375,7 @@ pub(crate) fn connect(
             let has_repository = repository_exists(root)?;
             let mut expected = None;
             let mut publish_source = None;
+            let mut inline = None;
             if has_repository {
                 if let Some((id, previous_source)) = pending {
                     if create && source_id != previous_source.as_deref() {
@@ -377,7 +396,10 @@ pub(crate) fn connect(
             } else if create {
                 let manifest_id = Uuid::new_v4().to_string();
                 let files = if let Some((source, preview)) = source {
-                    publish_projection(connection, source, &manifest_id, Some(preview))?.0
+                    let publication =
+                        publish_projection(connection, source, &manifest_id, Some(preview))?;
+                    inline = Some(publication.credentials);
+                    publication.files
                 } else {
                     let manifest = Entity::Manifest(format::Manifest {
                         conductor_format: format::READABLE_FORMAT,
@@ -454,7 +476,16 @@ pub(crate) fn connect(
             }
             values::ensure_ignore(root)?;
             if let Some(source) = publish_source {
-                let local = values::publish_local(connection, &source, &files)?;
+                // On a retry the shared files are already installed. Rebuild only
+                // from the original collection and restore declared keys below.
+                let credentials = match inline {
+                    Some(credentials) => credentials,
+                    None => {
+                        publish_projection(connection, &source, expected.as_deref().unwrap(), None)?
+                            .credentials
+                    }
+                };
+                let local = values::publish_local(connection, &source, &files, credentials.values)?;
                 values::write_local(root, &local)?;
             }
             let watch = Watch::read(root)?;
@@ -1298,7 +1329,7 @@ pub(crate) fn mutate<T>(
             collection_id,
             &link.manifest_id,
             &stored,
-            Some(root),
+            cache::Projection::Linked(root),
         )
     };
     let duplicate_key = link.has_issue(&IssueKind::DuplicateKey);

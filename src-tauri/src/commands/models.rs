@@ -361,11 +361,22 @@ pub struct VariableChange {
     pub deletes: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, specta::Type)]
+#[derive(Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SharedVariableChange {
     Value { previous: String, value: String },
     RequiredSecret,
+    MakeShared { preview: SharePreview },
+}
+
+#[derive(PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SharePreview {
+    pub destination: String,
+    pub key: String,
+    pub value: String,
+    pub required: bool,
+    pub sensitive: bool,
 }
 
 #[derive(Debug, Serialize, specta::Type)]

@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Pencil, Save } from "lucide-react";
+import { Pencil, Save, Share2 } from "lucide-react";
 import {
   CellInput,
   CheckboxCell,
@@ -31,15 +31,12 @@ import { useSaveVariables } from "@/features/variables/useSaveVariables";
 import { VariableOrigin } from "@/features/variables/VariableOrigin";
 import {
   requestVariableChanges,
+  requestVariableRows,
+  type ScopedVariables,
   type RemovedVariable,
   type RequestVariableRow,
 } from "@/features/variables/variableChanges";
-import type {
-  KeyValue,
-  VariableEntry,
-  VariableScope,
-  VariableTarget,
-} from "@/features/types";
+import type { KeyValue, VariableScope, VariableTarget } from "@/features/types";
 import { useDraftStore, useDraftValue } from "@/features/workspace/draftStore";
 import {
   useActiveEnvironment,
@@ -81,13 +78,7 @@ const scopeOptions = [
 const columns =
   "grid-cols-[32px_minmax(105px,.8fr)_112px_minmax(130px,1.2fr)_66px_108px]";
 
-type ScopedVariables = {
-  // Which collection and environment these were listed for.
-  source: string;
-  global: VariableEntry[];
-  collection: VariableEntry[];
-  environment: VariableEntry[];
-};
+type LoadedVariables = ScopedVariables & { source: string };
 
 function sourceKey(collectionId: string, environmentId?: string | null) {
   return `${collectionId}\n${environmentId ?? ""}`;
@@ -96,7 +87,7 @@ function sourceKey(collectionId: string, environmentId?: string | null) {
 async function loadScopedVariables(
   collectionId: string,
   environmentId: string | null | undefined,
-): Promise<ScopedVariables> {
+): Promise<LoadedVariables> {
   const [global, collection, environment] = await Promise.all([
     api.listVariables({ scope: "global" }),
     api.listVariables({ scope: "collection", collectionId }),
@@ -123,7 +114,7 @@ const VariableEditor = memo(function VariableEditor({
   variableNames: string[];
   linked: boolean;
 }) {
-  const [stored, setStored] = useState<ScopedVariables>({
+  const [stored, setStored] = useState<LoadedVariables>({
     source: "",
     global: [],
     collection: [],
@@ -139,6 +130,7 @@ const VariableEditor = memo(function VariableEditor({
   >(new Map());
   const [savedAt, setSavedAt] = useState<number>();
   const [sharedEdit, setSharedEdit] = useState<{
+    localValue?: string;
     target: VariableTarget;
     key: string;
   }>();
@@ -181,13 +173,7 @@ const VariableEditor = memo(function VariableEditor({
 
   const rows = useMemo(
     () =>
-      buildRows(
-        variableNames,
-        stored.global,
-        stored.collection,
-        stored.environment,
-        activeEnvironmentId,
-      )
+      requestVariableRows(variableNames, stored, Boolean(activeEnvironmentId))
         .map((row) => ({ ...row, ...edits.get(row.key) }))
         .filter(
           (row) =>
@@ -211,11 +197,8 @@ const VariableEditor = memo(function VariableEditor({
     const submittedEdits = edits;
     const submittedRemovals = removedVariables;
     const changes = requestVariableChanges({
-      rows: linked
-        ? rows.filter((row) => row.originalScope || edits.has(row.key))
-        : rows,
-      edited: edits,
-      removed: removedVariables.values(),
+      edited: rows.filter((row) => edits.has(row.key)),
+      removed: [...removedVariables.values()],
       targetFor,
     });
     const originalScopes = new Map(
@@ -359,6 +342,36 @@ const VariableEditor = memo(function VariableEditor({
                     />
                   )}
                   <div className="flex items-center justify-end gap-0.5 pr-1">
+                    {linked &&
+                    row.origin === "local" &&
+                    !row.presentation?.editShared &&
+                    row.enabled &&
+                    row.scope !== "global" &&
+                    row.scope === row.originalScope ? (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-7"
+                        title={
+                          edits.has(row.key)
+                            ? "Save changes before sharing"
+                            : "Make shared"
+                        }
+                        aria-label="Make shared"
+                        disabled={!ready || saving || edits.has(row.key)}
+                        onClick={() => {
+                          const target = targetFor(row.scope);
+                          if (target)
+                            setSharedEdit({
+                              target,
+                              key: row.key,
+                              localValue: row.value,
+                            });
+                        }}
+                      >
+                        <Share2 className="size-3.5" />
+                      </Button>
+                    ) : null}
                     {row.presentation?.editShared ? (
                       <Button
                         variant="ghost"
@@ -413,6 +426,7 @@ const VariableEditor = memo(function VariableEditor({
           <SharedVariableDialog
             target={sharedEdit.target}
             variableKey={sharedEdit.key}
+            localValue={sharedEdit.localValue}
             onClose={() => setSharedEdit(undefined)}
           />
         </Suspense>
@@ -442,47 +456,6 @@ const VariableEditor = memo(function VariableEditor({
     setSavedAt(undefined);
   }
 });
-
-function buildRows(
-  keys: string[],
-  globalVariables: VariableEntry[],
-  collectionVariables: VariableEntry[],
-  environmentVariables: VariableEntry[],
-  activeEnvironmentId: string | null | undefined,
-): RequestVariableRow[] {
-  const globals = new Map(
-    globalVariables.map((variable) => [variable.key, variable]),
-  );
-  const collection = new Map(
-    collectionVariables.map((variable) => [variable.key, variable]),
-  );
-  const environment = new Map(
-    environmentVariables.map((variable) => [variable.key, variable]),
-  );
-
-  return keys.map((key) => {
-    const variable =
-      environment.get(key) ?? collection.get(key) ?? globals.get(key);
-    const scope = environment.has(key)
-      ? "environment"
-      : collection.has(key)
-        ? "collection"
-        : globals.has(key)
-          ? "global"
-          : activeEnvironmentId
-            ? "environment"
-            : "collection";
-    return {
-      ...variable,
-      key,
-      value: variable?.value ?? "",
-      scope,
-      originalScope: variable ? scope : null,
-      enabled: variable?.enabled ?? true,
-      sensitive: variable?.sensitive ?? false,
-    };
-  });
-}
 
 function scopedVariableId(scope: VariableScope, key: string) {
   return `${scope}:${key}`;

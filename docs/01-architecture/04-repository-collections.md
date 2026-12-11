@@ -104,6 +104,16 @@ to the collection or environment file. **Declare required secret** in
 Settings → Variables adds the key to the shared file. Teammates enter their
 own values locally.
 
+For a local-only collection or environment variable, choose **Make shared**
+in Settings → Variables or the request’s Variables tab. Review the value
+and destination file. Confirming writes the shared default and removes
+your local entry in that scope. A marked or required secret needs an
+extra confirmation. Converting a required secret removes its declaration.
+Enable disabled variables and fill in missing secrets before sharing.
+Conductor checks saved auth and recognized credential headers again when
+you confirm. Keys they reference must stay local. Globals belong to the
+device and have no repository sharing actions.
+
 Conductor keeps the filename when you change an environment's display name.
 If you rename or remove its file on disk, Conductor reports the old key as
 orphaned on refresh and leaves the entry in place. Rename the key in
@@ -128,9 +138,18 @@ Publish stages its files in a sibling directory so it can install the
 collection with one rename. The staging directory writes its own ignore
 rules before placing collection files there.
 
-When publishing a copy, review which variable keys will carry shared values
-and which will be declared as required secrets. You can move any proposed
-shared key to the required list before confirming. When exporting a linked
+When copying a local collection, Conductor leaves the original intact.
+It [replaces inline credentials](../../src-tauri/src/commands/collections/repository/credentials.rs)
+in collection, folder and request auth and recognized headers with required
+collection variables. Only their names appear in the preview. The values go
+into the ignored `local.json` file. Existing variable references stay in place.
+For a credential such as `Custom {{token}}`, the copy stores the prefix
+(including the space) locally and uses two adjacent references. The original
+`{{token}}` still follows the selected environment. Each referenced variable
+is treated as a secret in the collection and its environments.
+
+Select **Keep local** for any other value that should stay private. Review
+the choices and select **Create copy**. When exporting a linked
 collection to Postman, Conductor includes shared defaults and required
 secret names. It omits values from `local.json`. Ordinary collections
 continue to export their stored variables.
@@ -174,6 +193,7 @@ affected directories between dependent edits and before reporting success.
 | Move an existing folder or edit collection or folder auth | Replace the manifest. Group paths and folder IDs stay stable. |
 | Create, rename, or delete an environment | Update its shared file. Local entries remain when a file is removed. |
 | Duplicate an environment with local overrides or import local environment values | Write local entries under the allocated filename stem, then write the shared file. Until the new environment exists, those local entries have no active scope. |
+| Make a local value shared | Write the shared default first, then remove the matching local override. If cleanup fails, review the override before using **Use shared value**. |
 | Edit or reset linked variables, including a test-script batch | Replace `local.json` once for the repository. |
 | Transfer a variable between repositories or into or out of global scope | Write or commit the destination before removing the source. |
 | Publish a copy | Validate a staged shared directory and install it with one rename. Then copy private values to the ignored file and link the cache. A retry recognizes the installed manifest ID, fills missing local keys, and finishes linking. |

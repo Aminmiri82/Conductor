@@ -11,8 +11,8 @@ use super::{
     error::CommandError,
     models::{
         CreateEnvironmentInput, DuplicateEnvironmentInput, EnvironmentSummary,
-        RenameEnvironmentInput, RequestDetail, SharedVariableChange, VariableChange, VariableEntry,
-        VariableTarget,
+        RenameEnvironmentInput, RequestDetail, SharePreview, SharedVariableChange, VariableChange,
+        VariableEntry, VariableTarget,
     },
     postman::{flag, flag_or_false, lenient_list, stringified, text},
 };
@@ -369,6 +369,18 @@ fn repository_target(
     values::target(connection, target)?.ok_or_else(|| {
         StorageError::InvalidInput("Choose a linked collection or environment.".into())
     })
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn preview_variable_share(
+    target: VariableTarget,
+    key: String,
+    state: State<'_, AppState>,
+) -> Result<SharePreview, CommandError> {
+    Ok(state.database.with_read_connection(|connection| {
+        values::preview_share(connection, &repository_target(connection, &target)?, &key)
+    })?)
 }
 
 #[tauri::command(async)]
@@ -775,6 +787,12 @@ mod tests {
     use crate::fixtures;
     use rusqlite::Connection;
     use std::fs;
+
+    #[test]
+    fn global_variables_cannot_be_targeted_by_repository_sharing() {
+        let connection = crate::storage::test_connection();
+        assert!(repository_target(&connection, &VariableTarget::Global).is_err());
+    }
 
     #[test]
     fn env_file_with_a_repeated_key_imports_with_the_last_value() {

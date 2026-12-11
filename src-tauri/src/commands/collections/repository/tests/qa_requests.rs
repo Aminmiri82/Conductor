@@ -589,7 +589,7 @@ fn ui_placeholder_keys_are_unique_and_legacy_git_merge_keeps_both_requests() {
 }
 
 #[test]
-fn publish_names_the_request_folder_and_credential_field_with_a_fix() {
+fn publish_names_the_request_and_field_for_a_malformed_template() {
     let mut connection = test_connection();
     let collection = fixtures::collection(&connection);
     let folder = named_folder(&mut connection, &collection, "Payments", None);
@@ -598,13 +598,13 @@ fn publish_names_the_request_folder_and_credential_field_with_a_fix() {
         .execute(
             "UPDATE requests SET auth_json = ? WHERE id = ?",
             params![
-                r#"{"authType":"bearer","token":"literal-credential"}"#,
+                r#"{"authType":"bearer","token":"literal-credential-{{suffix"}"#,
                 request.id
             ],
         )
         .unwrap();
     let error = publish_preview(&connection, &collection)
-        .expect_err("publishing a literal credential must fail")
+        .expect_err("an unclosed reference needs correction")
         .to_string();
     for text in ["Payments", "Capture", "auth token", "{{token}}"] {
         assert!(error.contains(text), "{error}");
@@ -647,4 +647,78 @@ fn a_failed_cache_commit_after_folder_deletion_leaves_a_recoverable_group() {
         .expect("the original request group is recoverable after the error");
     assert_eq!(fs::read(&backup).unwrap(), before);
     assert!(error.contains(backup.to_str().unwrap()), "{error}");
+}
+
+#[test]
+fn publishing_inline_credentials_keeps_them_local_and_leaves_the_original_intact() {
+    let root = Scratch::new();
+    git_init(&root.0);
+    let mut connection = test_connection();
+    let source = fixtures::collection(&connection);
+    let folder = named_folder(&mut connection, &source, "MailJet", None);
+    let request = add(
+        &mut connection,
+        &source,
+        "Reçu Commande",
+        Some(folder.clone()),
+    );
+    let basic = r#"{"authType":"basic","username":"fixture-user","password":"fixture-password"}"#;
+    connection.execute("UPDATE requests SET auth_json=?, headers_json=? WHERE id=?",params![basic,
+        r#"[{"key":"Authorization","value":"Bearer fixture-header"},{"key":"X-Api-Key","value":"{{existing}}"}]"#,request.id]).unwrap();
+    connection
+        .execute(
+            "UPDATE collection_nodes SET auth_json=? WHERE id=?",
+            params![r#"{"authType":"bearer","token":"fixture-folder"}"#, folder],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE collections SET auth_json=? WHERE id=?",
+            params![
+                r#"{"authType":"apikey","key":"X-Key","value":"fixture-api"}"#,
+                source
+            ],
+        )
+        .unwrap();
+    let preview = publish_preview(&connection, &source).unwrap();
+    assert_eq!(preview[0].secret_keys.len(), 5);
+    assert!(!serde_json::to_string(&preview)
+        .unwrap()
+        .contains("fixture-"));
+    let linked = connect(&mut connection, &root.0, true, Some((&source, &preview))).unwrap();
+    let shared = fs::read_to_string(root.0.join(".conductor/requests/mailjet.json")).unwrap();
+    let manifest = fs::read_to_string(root.0.join(".conductor/collection.json")).unwrap();
+    assert!(!shared.contains("fixture-") && !manifest.contains("fixture-"));
+    assert!(shared.contains("Bearer {{") && shared.contains("{{existing}}"));
+    let local: Value =
+        serde_json::from_slice(&fs::read(root.0.join(".conductor/local.json")).unwrap()).unwrap();
+    let published: Value = serde_json::from_str(&shared).unwrap();
+    let auth = &published["requests"]["re-u-commande"]["auth"];
+    for field in ["username", "password"] {
+        let key = format::variable_reference(auth[field].as_str().unwrap()).unwrap();
+        assert_eq!(
+            local["collection"][key]["value"],
+            if field == "username" {
+                "fixture-user"
+            } else {
+                "fixture-password"
+            }
+        );
+        let masked: bool = connection
+            .query_row(
+                "SELECT sensitive AND local AND required_secret FROM repository_variables WHERE collection_id=? AND key=?",
+                params![linked.collection_id, key],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(masked);
+    }
+    let original: String = connection
+        .query_row(
+            "SELECT auth_json FROM requests WHERE id=?",
+            [request.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(original, basic);
 }

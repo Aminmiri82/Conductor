@@ -635,7 +635,7 @@ pub(super) fn validate_request(request: &mut Request) -> Result<(), StorageError
     validate_auth(request.auth.as_ref())?;
     for header in &request.headers {
         if let Some(reference) = header_credential(header) {
-            if !reference.is_empty() && variable_reference(reference).is_none() {
+            if !reference.is_empty() && !references_only(reference) {
                 return Err(invalid(format!(
                     "{} must use a variable reference, for example {{{{token}}}}.",
                     header.key.trim()
@@ -719,7 +719,7 @@ fn validate_position(position: i64) -> Result<(), StorageError> {
 fn validate_auth(auth: Option<&AuthConfig>) -> Result<(), StorageError> {
     let Some(auth) = auth else { return Ok(()) };
     for (field, value) in auth_credentials(auth) {
-        if !value.is_empty() && variable_reference(value).is_none() {
+        if !value.is_empty() && !references_only(value) {
             return Err(invalid(format!(
                 "auth {field} must use a variable reference, for example {{{{{field}}}}}."
             )));
@@ -780,6 +780,18 @@ pub(super) fn sensitive_key(key: &str) -> bool {
     ]
     .iter()
     .any(|word| normalized.contains(word))
+}
+
+// Adjacent references resolve independently. Reject any unprotected text
+// before extracting keys from a shared credential.
+pub(super) fn references_only(value: &str) -> bool {
+    value
+        .split_inclusive("}}")
+        .all(|part| variable_reference(part).is_some())
+}
+
+pub(super) fn credential_keys(value: &str) -> impl Iterator<Item = &str> {
+    value.split_inclusive("}}").filter_map(variable_reference)
 }
 
 pub(super) fn variable_reference(value: &str) -> Option<&str> {

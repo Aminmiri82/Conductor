@@ -487,24 +487,178 @@ mod tests {
         assert_eq!(order, [first.node_id, copy.node_id, second.node_id]);
     }
 
-    #[test]
-    fn overwriting_a_repository_conflict_keeps_the_draft_scripts_after_reopening() {
-        use crate::commands::models::SendRequestInput;
-        use crate::fixtures::TestApp;
-        use crate::test_server::TestServer;
-        use serde_json::{json, Value};
-        use std::{fs, path::PathBuf};
+    use crate::commands::models::SendRequestInput;
+    use crate::fixtures::TestApp;
+    use crate::test_server::TestServer;
+    use std::{fs, path::PathBuf};
 
-        struct Scratch(PathBuf);
-        impl Drop for Scratch {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
+    struct Scratch(PathBuf);
+    impl Scratch {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!("conductor-repo-{}", Uuid::new_v4()));
+            fs::create_dir(&root).unwrap();
+            Self(fs::canonicalize(root).unwrap())
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn send_now(
+        app: &TestApp,
+        request: RequestDetail,
+    ) -> crate::commands::models::SendRequestResult {
+        tauri::async_runtime::block_on(super::super::sender::send(
+            &app.state,
+            SendRequestInput {
+                request,
+                environment_id: None,
+            },
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn published_folder_auth_preserves_mixed_templates_and_environment_overrides() {
+        use crate::commands::models::VariableTarget;
+        use serde_json::json;
+        let root = Scratch::new();
+        let server = TestServer::replying(200, "application/json", "{}");
+        let app = TestApp::new();
+        let input = app.seed(|connection| {
+            let source = fixtures::collection(connection);
+            let folder = fixtures::folder(connection, &source, None);
+            connection
+                .execute(
+                    "UPDATE collection_nodes SET name='CRM' WHERE id=?",
+                    [&folder],
+                )
+                .unwrap();
+            fixtures::folder_auth(
+                connection,
+                &folder,
+                json!({
+                    "authType":"apikey","key":"Authorization","addTo":"header",
+                    "value":"PrivateScheme {{account}}:{{code}}"
+                }),
+            );
+            let environment = fixtures::environment(connection, &source);
+            let collection = VariableTarget::Collection {
+                collection_id: source.clone(),
+            };
+            fixtures::variable(connection, &collection, "account", "private-user");
+            fixtures::variable(connection, &collection, "code", "default-code");
+            fixtures::variable(
+                connection,
+                &VariableTarget::Environment {
+                    environment_id: environment,
+                },
+                "code",
+                "env-code",
+            );
+            let request = fixtures::request(connection, &source, Some(&folder));
+            connection
+                .execute(
+                    "UPDATE requests SET url=?, headers_json=? WHERE id=?",
+                    params![
+                        server.url,
+                        r#"[{"key":"Cookie","value":"id={{account}}; session={{code}}"}]"#,
+                        request.request_id
+                    ],
+                )
+                .unwrap();
+            let preview = repository::publish_preview(connection, &source).unwrap();
+            let link =
+                repository::connect(connection, &root.0, true, Some((&source, &preview))).unwrap();
+            let CollectionNodeKind::Folder { children } = &link.tree[0].kind else {
+                panic!("expected CRM")
+            };
+            let CollectionNodeKind::Request { request_id, .. } = &children[0].kind else {
+                panic!("expected a request")
+            };
+            let environment_id = connection
+                .query_row(
+                    "SELECT id FROM environments WHERE collection_id=?",
+                    [link.collection_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            SendRequestInput {
+                request: load_request(connection, request_id).unwrap(),
+                environment_id: Some(environment_id),
+            }
+        });
+        for path in [
+            "collection.json",
+            "requests/crm.json",
+            "environments/environment.json",
+        ] {
+            let shared = fs::read_to_string(root.0.join(".conductor").join(path)).unwrap();
+            for private in [
+                "PrivateScheme",
+                "private-user",
+                "default-code",
+                "env-code",
+                "session=",
+            ] {
+                assert!(!shared.contains(private), "{path} exposed a private value");
             }
         }
+        tauri::async_runtime::block_on(super::super::sender::send(&app.state, input)).unwrap();
+        let received = server.only_request();
+        assert_eq!(
+            received.header("authorization"),
+            Some("PrivateScheme private-user:env-code")
+        );
+        assert_eq!(
+            received.header("cookie"),
+            Some("id=private-user; session=env-code")
+        );
+    }
 
-        let root = std::env::temp_dir().join(format!("conductor-repo-{}", Uuid::new_v4()));
-        fs::create_dir(&root).unwrap();
-        let root = Scratch(fs::canonicalize(root).unwrap());
+    #[test]
+    fn reopening_a_published_copy_sends_its_original_basic_auth_and_api_key() {
+        let root = Scratch::new();
+        let server = TestServer::replying(200, "application/json", "{}");
+        fixtures::TestApp::new().seed(|connection| {
+            let source = fixtures::collection(connection);
+            let request = fixtures::request(connection, &source, None);
+            connection
+                .execute(
+                    "UPDATE requests SET url=?, auth_json=?, headers_json=? WHERE id=?",
+                    params![
+                        server.url,
+                        r#"{"authType":"basic","username":"user","password":"pass"}"#,
+                        r#"[{"key":"X-Api-Key","value":"local-key"}]"#,
+                        request.request_id
+                    ],
+                )
+                .unwrap();
+            let preview = repository::publish_preview(connection, &source).unwrap();
+            repository::connect(connection, &root.0, true, Some((&source, &preview))).unwrap();
+        });
+
+        let reopened = TestApp::new();
+        let request = reopened.seed(|connection| {
+            let link = repository::connect(connection, &root.0, false, None).unwrap();
+            let CollectionNodeKind::Request { request_id, .. } = &link.tree[0].kind else {
+                panic!("expected a request")
+            };
+            load_request(connection, request_id).unwrap()
+        });
+        send_now(&reopened, request);
+        let received = server.only_request();
+        assert_eq!(received.header("authorization"), Some("Basic dXNlcjpwYXNz"));
+        assert_eq!(received.header("x-api-key"), Some("local-key"));
+    }
+
+    #[test]
+    fn overwriting_a_repository_conflict_keeps_the_draft_scripts_after_reopening() {
+        use serde_json::{json, Value};
+        let root = Scratch::new();
         let server = TestServer::replying(200, "application/json", "{}");
         let app = TestApp::new();
         let pre_request = json!({"exec": ["pm.collectionVariables.set('setup', 'draft');"]});
@@ -554,16 +708,6 @@ mod tests {
             ));
         });
 
-        let send_now = |app: &TestApp, request| {
-            tauri::async_runtime::block_on(super::super::sender::send(
-                &app.state,
-                SendRequestInput {
-                    request,
-                    environment_id: None,
-                },
-            ))
-            .unwrap()
-        };
         let immediate = send_now(&app, draft);
         let reopened = TestApp::new();
         let reopened_request = reopened.seed(|connection| {

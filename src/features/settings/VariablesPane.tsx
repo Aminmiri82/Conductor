@@ -71,7 +71,7 @@ import {
 } from "./SettingsParts";
 
 const columns = "grid-cols-[minmax(0,.8fr)_minmax(0,1.4fr)_108px]";
-const linkedColumns = "grid-cols-[minmax(0,.8fr)_minmax(0,1.4fr)_164px]";
+const linkedColumns = "grid-cols-[minmax(0,.8fr)_minmax(0,1.4fr)_202px]";
 
 // Row actions stay out of the way until the row is hovered or focused.
 const onRowHover =
@@ -149,6 +149,7 @@ export function VariablesPane({
   const [status, setStatus] = useState<SaveStatus>("idle");
   const { save: saveVariables, error: saveError } = useSaveVariables();
   const [sharedEdit, setSharedEdit] = useState<{
+    localValue?: string;
     target: VariableTarget;
     key?: string;
   }>();
@@ -703,7 +704,28 @@ export function VariablesPane({
                     <Power />
                   </RowAction>
                 )}
-                {variable.presentation?.editShared ? (
+                {repositoryBacked &&
+                variable.origin === "local" &&
+                !variable.presentation?.editShared &&
+                variable.enabled &&
+                !duplicate &&
+                variable.key.trim() ? (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    className="text-[11px] text-[var(--app-dim)]"
+                    onClick={() =>
+                      setSharedEdit({
+                        target,
+                        key: variable.key.trim(),
+                        localValue: variable.value,
+                      })
+                    }
+                  >
+                    Make shared
+                  </Button>
+                ) : null}
+                {repositoryBacked && variable.presentation?.editShared ? (
                   <RowAction
                     className={onRowHover}
                     onClick={() => setSharedEdit({ target, key: variable.key })}
@@ -712,7 +734,8 @@ export function VariablesPane({
                     <Pencil />
                   </RowAction>
                 ) : null}
-                {variable.presentation?.removal === "useShared" ? (
+                {repositoryBacked &&
+                variable.presentation?.removal === "useShared" ? (
                   <Button
                     variant="ghost"
                     size="sm"
@@ -820,6 +843,7 @@ export function VariablesPane({
         <SharedVariableDialog
           target={sharedEdit.target}
           variableKey={sharedEdit.key}
+          localValue={sharedEdit.localValue}
           prepare={autosaver.flush}
           onClose={() => setSharedEdit(undefined)}
         />

@@ -997,6 +997,12 @@ fn publishing_can_be_retried_when_the_initial_database_write_fails() {
     let mut connection = test_connection();
     git_init(&root.0);
     let source = fixtures::collection(&connection);
+    connection
+        .execute(
+            "UPDATE collections SET auth_json=? WHERE id=?",
+            params![r#"{"authType":"bearer","token":"inline-retry"}"#, source],
+        )
+        .unwrap();
     connection.execute(
         "INSERT INTO variables (scope,collection_id,key,current_value,sensitive,created_at,updated_at)
          VALUES ('collection',?1,'token','retry-secret',1,'',''),
@@ -1029,9 +1035,9 @@ fn publishing_can_be_retried_when_the_initial_database_write_fails() {
 
     let retry = connect(&mut connection, &root.0, false, None);
     assert!(retry.is_ok(), "retry failed: {:?}", retry.err());
-    assert!(fs::read_to_string(root.0.join(".conductor/local.json"))
-        .unwrap()
-        .contains("retry-secret"));
+    let local = fs::read_to_string(root.0.join(".conductor/local.json")).unwrap();
+    assert!(local.contains("retry-secret"));
+    assert!(local.contains("inline-retry"));
 }
 
 #[test]
