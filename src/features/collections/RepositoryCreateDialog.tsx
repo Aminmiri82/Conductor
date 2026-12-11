@@ -32,9 +32,7 @@ export default function RepositoryCreateDialog({
   const [source, setSource] = useState(initial?.id ?? "empty");
   const [link, setLink] = useState(Boolean(initial));
   const [operation, setOperation] = useState<"preview" | "create">();
-  const [preview, setPreview] = useState<RepositoryPublishScope[] | undefined>(
-    initial?.preview,
-  );
+  const [preview, setPreview] = useState(initial?.preview);
   const busy = operation !== undefined;
   const [error, setError] = useState<string>();
 
@@ -58,8 +56,11 @@ export default function RepositoryCreateDialog({
       !scope.confirmedCredentials && publicCredentials(scope).length > 0,
   );
 
+  const createDisabled =
+    busy || needsConfirmation || (source !== "empty" && !preview);
+
   async function create() {
-    if (busy || needsConfirmation || (source !== "empty" && !preview)) return;
+    if (createDisabled) return;
     setOperation("create");
     setError(undefined);
     try {
@@ -228,13 +229,7 @@ export default function RepositoryCreateDialog({
             >
               Cancel
             </Button>
-            <Button
-              type="submit"
-              size="sm"
-              disabled={
-                busy || needsConfirmation || (source !== "empty" && !preview)
-              }
-            >
+            <Button type="submit" size="sm" disabled={createDisabled}>
               {operation === "create"
                 ? "Creating…"
                 : source === "empty"

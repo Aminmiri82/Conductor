@@ -576,6 +576,8 @@ fn review_regression_git_hides_shared_write_and_publish_staging_leftovers() {
     let staging = Publish::new(&root.0).unwrap();
     fs::write(staging.path.join(".conductor/collection.json"), b"{}").unwrap();
 
+    clean_staging(&root.0).unwrap();
+    assert!(staging.path.join(".conductor/collection.json").is_file());
     let visible = unignored_files(&root.0);
     assert!(!visible.contains(".conductor-"), "{visible}");
 }
@@ -1208,6 +1210,21 @@ fn creating_at_a_previously_linked_root_requires_recovery() {
     assert!(error
         .to_string()
         .contains("Restore its .conductor directory or relink"));
+}
+
+#[test]
+fn process_locks_only_contend_for_the_same_repository() {
+    let root = Scratch::new();
+    let mut locks = Vec::new();
+    for index in 0..65 {
+        let path = root.0.join(index.to_string());
+        fs::create_dir(&path).unwrap();
+        locks.push(lock_process_root(&path).unwrap());
+    }
+    let first = root.0.join("0");
+    assert!(lock_process_root(&first).is_err());
+    drop(locks);
+    assert!(lock_process_root(&first).is_ok());
 }
 
 #[cfg(unix)]

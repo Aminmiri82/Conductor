@@ -595,18 +595,12 @@ pub(super) fn write_local(root: &Path, values: &LocalValues) -> Result<(), Stora
         let path = local_path(stem);
         let (bytes, before) = read_file(root, &path)?;
         let mut next = before.clone();
-        insert_missing(&mut next, incoming);
+        for (key, value) in incoming {
+            next.entry(key.clone()).or_insert_with(|| value.clone());
+        }
         write_file(root, &path, bytes.as_deref(), &before, &next)?;
     }
     Ok(())
-}
-
-fn insert_missing(entries: &mut Entries, incoming: &Entries) {
-    for (key, value) in incoming {
-        if let std::collections::btree_map::Entry::Vacant(entry) = entries.entry(key.clone()) {
-            entry.insert(value.clone());
-        }
-    }
 }
 
 #[derive(Clone, Default, Serialize)]

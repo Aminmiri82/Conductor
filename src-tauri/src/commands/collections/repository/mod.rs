@@ -72,15 +72,28 @@ fn lock_root(root: &Path) -> Result<RootLock, StorageError> {
 }
 
 #[cfg(not(unix))]
-fn lock_root(root: &Path) -> Result<std::sync::MutexGuard<'static, ()>, StorageError> {
-    use std::sync::Mutex;
-    static LOCKS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
+use lock_process_root as lock_root;
+
+#[cfg(any(not(unix), test))]
+fn lock_process_root(root: &Path) -> Result<impl Drop, StorageError> {
+    use std::{collections::BTreeSet, sync::Mutex};
+
+    static ROOTS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    struct Guard(PathBuf);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ROOTS.lock().unwrap().remove(&self.0);
+        }
+    }
+
     ensure_same_root(root)?;
-    let mut hasher = DefaultHasher::new();
-    root.hash(&mut hasher);
-    LOCKS[hasher.finish() as usize % LOCKS.len()]
-        .try_lock()
-        .map_err(|_| input("Another Conductor window is using this repository. Try again."))
+    if !ROOTS.lock().unwrap().insert(root.to_owned()) {
+        return Err(input(
+            "Another Conductor window is using this repository. Try again.",
+        ));
+    }
+    Ok(Guard(root.to_owned()))
 }
 
 const MAX_REPOSITORY_BYTES: usize = 64 * 1024 * 1024;
@@ -658,17 +671,20 @@ impl Publish {
         fs::create_dir(&path).map_err(io)?;
         let mut staging = Self { path, marker: None };
         let mut marker = fs::OpenOptions::new()
+            .read(true)
             .write(true)
             .create_new(true)
             .open(staging.path.join(PUBLISH_MARKER))
             .map_err(io)?;
-        marker
-            .try_lock()
-            .map_err(|_| input("Could not lock the staging directory."))?;
         // This root-level directory needs its own ignore rules before it
         // holds any staged files. It stays on the same volume for rename.
         marker.write_all(PUBLISH_IGNORE).map_err(io)?;
         marker.sync_all().map_err(io)?;
+        // Git must be able to read .gitignore on Windows while cleanup
+        // still needs an exclusive lock to reclaim an abandoned publish.
+        marker
+            .try_lock_shared()
+            .map_err(|_| input("Could not lock the staging directory."))?;
         staging.marker = Some(marker);
         fs::create_dir(staging.path.join(".conductor")).map_err(io)?;
         format::sync_directories(&staging.path, [MANIFEST])?;
@@ -1013,8 +1029,7 @@ fn refresh_link(
     delivery: Delivery,
 ) -> Result<Changes, StorageError> {
     let root = Path::new(&link.root);
-    let lock = lock_root(root);
-    match lock {
+    match lock_root(root) {
         Ok(_lock) => refresh_locked(connection, collection_id, link, Watch::read(root), delivery)
             .map(|(changes, _)| changes),
         Err(error) => report_refresh_error(connection, collection_id, link, error),
@@ -1027,10 +1042,13 @@ fn report_refresh_error(
     link: &Link,
     error: StorageError,
 ) -> Result<Changes, StorageError> {
-    let issue = Some(error.to_string());
-    let changed = issue != link.issue;
+    let issue = error.to_string();
+    let changed = link.issue.as_ref() != Some(&issue);
     if changed || link.watch.is_some() {
-        set_issue(connection, id, issue.as_deref())?;
+        connection.execute(
+            "UPDATE repository_links SET issue = ?, watch_stamp = NULL WHERE collection_id = ?",
+            params![issue, id],
+        )?;
     }
     Ok(Changes {
         shared: changed,
@@ -1054,15 +1072,8 @@ fn refresh_locked(
         return Ok((Changes::default(), watch.ok()));
     }
     let snapshot = (|| {
-        let protection = if watch.is_ok() {
-            values::ensure_ignore(root)
-        } else {
-            Ok(())
-        };
-        let mut watch = watch.map_err(|error| match &protection {
-            Ok(()) => error,
-            Err(protection) => input(format!("{error}\n{protection}")),
-        })?;
+        let mut watch = watch?;
+        let protection = values::ensure_ignore(root);
         let stored = cache::stored_files(connection, collection_id)?;
         let old_groups = cache::groups(connection, collection_id)?;
         let (files, groups, mut issues) = scan(
@@ -1339,14 +1350,6 @@ fn file_stamp(root: &Path, path: &str) -> Result<Option<u64>, StorageError> {
         metadata.ctime_nsec().hash(&mut hasher);
     }
     Ok(Some(hasher.finish()))
-}
-
-fn set_issue(connection: &Connection, id: &str, issue: Option<&str>) -> Result<(), StorageError> {
-    connection.execute(
-        "UPDATE repository_links SET issue = ?, watch_stamp = NULL WHERE collection_id = ?",
-        params![issue, id],
-    )?;
-    Ok(())
 }
 
 fn issue_text(issues: &[Issue]) -> Option<String> {

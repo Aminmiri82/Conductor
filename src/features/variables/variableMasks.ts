@@ -2,7 +2,6 @@ import { useSyncExternalStore } from "react";
 import type { VariableTarget } from "@/features/types";
 
 // This device preference never travels with variable values, including exports.
-// Only look up preferences for keys actually rendered by the webview.
 const masks = new Map<string, boolean | undefined>();
 const listeners = new Set<() => void>();
 let snapshot = { isMasked, setMasked };

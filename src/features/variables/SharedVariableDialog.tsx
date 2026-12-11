@@ -9,21 +9,17 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import type { VariableTarget } from "@/features/types";
+import type { PublicEdit } from "./VariableActions";
 import { useVariableMasks } from "./variableMasks";
 import { requireVariableSave } from "./autosave";
 import { api } from "@/lib/tauri";
 
 export function SharedVariableDialog({
-  target,
-  variableKey,
-  localValue,
+  edit: { target, key: variableKey, localValue },
   onClose,
   prepare,
 }: {
-  target: VariableTarget;
-  variableKey?: string;
-  localValue?: string;
+  edit: PublicEdit;
   onClose: () => void;
   prepare: () => Promise<boolean>;
 }) {
@@ -77,22 +73,16 @@ export function SharedVariableDialog({
   const masked =
     variableKey !== undefined &&
     isMasked(target, variableKey, preview?.sensitive ?? false);
-  const ready = promoting
-    ? preview && confirmed
-    : declaring
-      ? Boolean(text.trim())
-      : previous !== undefined;
-  async function save() {
-    let change: SharedVariableChange;
-    if (promoting) {
-      if (!preview || !ready) return;
-      change = { kind: "makeShared", preview };
-    } else if (declaring) {
-      change = { kind: "requiredSecret" };
-    } else {
-      if (previous === undefined) return;
-      change = { kind: "value", previous, value: text };
-    }
+  let change: SharedVariableChange | undefined;
+  if (promoting) {
+    if (preview && confirmed) change = { kind: "makeShared", preview };
+  } else if (declaring) {
+    if (text.trim()) change = { kind: "requiredSecret" };
+  } else if (previous !== undefined) {
+    change = { kind: "value", previous, value: text };
+  }
+
+  async function save(change: SharedVariableChange) {
     setSaving(true);
     setError(undefined);
     try {
@@ -139,7 +129,7 @@ export function SharedVariableDialog({
           className="grid gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (ready && !saving) void save();
+            if (change && !saving) void save(change);
           }}
         >
           {promoting ? (
@@ -220,7 +210,7 @@ export function SharedVariableDialog({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={!ready || saving}>
+            <Button type="submit" disabled={!change || saving}>
               {promoting
                 ? "Make public"
                 : declaring

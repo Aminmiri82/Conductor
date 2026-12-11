@@ -10,9 +10,10 @@ import {
 
 export async function openRepository(root: string, action: RepositoryOpen) {
   const get = useWorkspaceStore.getState;
-  const approved = await mayDiscardDrafts(get, {
-    copySource: action.kind === "copy" ? action.source : null,
-  });
+  const approved = await mayDiscardDrafts(
+    get,
+    action.kind === "copy" ? action.source : undefined,
+  );
   if (!approved) return;
   await waitForRepositoryRefresh();
   const opened = await api.openRepository(root, action);

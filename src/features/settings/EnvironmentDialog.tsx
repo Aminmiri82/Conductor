@@ -1,5 +1,9 @@
 import { useState } from "react";
-import type { EnvironmentSummary, VariableEntry } from "@/bindings";
+import type {
+  EnvironmentSummary,
+  PrivateEnvironmentAction,
+  VariableEntry,
+} from "@/bindings";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -57,14 +61,14 @@ export function EnvironmentDialog({
       await requireVariableSave(prepare);
       const label = name.trim();
       let id: string;
-      if (mode.kind === "share") {
+      if (sharing) {
         id = await changePrivateEnvironment({
           kind: "share",
           environmentId: mode.source.id,
           name: mode.source.name,
           values: reviewed,
         });
-      } else if (mode.kind === "copy") {
+      } else if (copying) {
         id = local
           ? await changePrivateEnvironment({
               kind: "copy",
@@ -221,13 +225,7 @@ export function EnvironmentDialog({
             >
               {sharing
                 ? "Make public"
-                : copying
-                  ? local
-                    ? "Create private copy"
-                    : "Create public copy"
-                  : local
-                    ? "Create private environment"
-                    : "Create public environment"}
+                : `Create ${visibility} ${copying ? "copy" : "environment"}`}
             </Button>
           </div>
         </form>
@@ -239,7 +237,7 @@ export function EnvironmentDialog({
 // A file operation can partially complete before an error. Process queued
 // changes in either case so the UI shows what actually reached disk.
 export async function changePrivateEnvironment(
-  action: Parameters<typeof api.privateEnvironment>[0],
+  action: PrivateEnvironmentAction,
 ) {
   try {
     return await api.privateEnvironment(action);

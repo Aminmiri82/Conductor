@@ -840,9 +840,7 @@ export function VariablesPane({
       ) : null}
       {sharedEdit ? (
         <SharedVariableDialog
-          target={sharedEdit.target}
-          variableKey={sharedEdit.key}
-          localValue={sharedEdit.localValue}
+          edit={sharedEdit}
           prepare={flush}
           onClose={() => setSharedEdit(undefined)}
         />

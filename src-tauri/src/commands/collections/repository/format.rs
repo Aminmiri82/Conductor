@@ -353,8 +353,8 @@ enum AuthFields {
     ApiKey {
         key: Option<String>,
         value: Option<String>,
-        #[serde(default, rename = "addTo", deserialize_with = "strict_location")]
-        add_to: Option<ApiKeyLocation>,
+        #[serde(rename = "addTo")]
+        add_to: Option<Location>,
     },
     Unsupported {},
 }
@@ -368,12 +368,6 @@ enum StrictLocation {
 
 #[derive(Deserialize)]
 struct Location(#[serde(with = "StrictLocation")] ApiKeyLocation);
-
-fn strict_location<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<ApiKeyLocation>, D::Error> {
-    Ok(Option::<Location>::deserialize(deserializer)?.map(|location| location.0))
-}
 
 fn strict_auth<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<AuthConfig>, D::Error> {
     let Some(auth) = Option::<AuthFields>::deserialize(deserializer)? else {
@@ -402,7 +396,7 @@ fn strict_auth<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Auth
         AuthFields::ApiKey { key, value, add_to } => {
             config.key = key;
             config.value = value;
-            config.add_to = add_to;
+            config.add_to = add_to.map(|location| location.0);
             AuthType::ApiKey
         }
         AuthFields::Unsupported {} => AuthType::Unsupported,

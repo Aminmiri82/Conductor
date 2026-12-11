@@ -6,7 +6,7 @@ type DraftWorkspace = { tabs: RequestTab[]; activeCollectionId?: string };
 
 export async function mayDiscardDrafts(
   get: () => DraftWorkspace,
-  { copySource }: { copySource?: string | null } = {},
+  copySource?: string,
 ) {
   const ask = (state: DraftWorkspace) =>
     confirm(

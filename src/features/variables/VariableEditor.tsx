@@ -441,9 +441,7 @@ const VariableEditor = memo(function VariableEditor({
       {sharedEdit ? (
         <Suspense>
           <SharedVariableDialog
-            target={sharedEdit.target}
-            variableKey={sharedEdit.key}
-            localValue={sharedEdit.localValue}
+            edit={sharedEdit}
             prepare={autosaver.flush}
             onClose={() => setSharedEdit(undefined)}
           />

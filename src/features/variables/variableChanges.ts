@@ -186,11 +186,7 @@ export function reviewedEnvironmentValues(
   const current = new Map(rows.map((row) => [row.key, row]));
   for (const [key, reviewed] of selected) {
     const row = current.get(key);
-    if (
-      !row ||
-      row.value !== reviewed.value ||
-      row.enabled !== reviewed.enabled
-    )
+    if (row?.value !== reviewed.value || row.enabled !== reviewed.enabled)
       return;
   }
   return Object.fromEntries(

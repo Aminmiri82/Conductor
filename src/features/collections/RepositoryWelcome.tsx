@@ -19,9 +19,7 @@ export default function RepositoryWelcome({
   const version = useWorkspaceStore((state) =>
     state.repositoryCollectionVersions.get(collection.id),
   );
-  const [missing, setMissing] = useState<
-    Awaited<ReturnType<typeof api.missingRepositoryValues>>
-  >({});
+  const [missing, setMissing] = useState<Record<string, number>>({});
   const select = useWorkspaceStore((state) => state.selectEnvironment);
   const hasRequests = useWorkspaceStore((state) => state.tree.length > 0);
   const create = useWorkspaceStore((state) => state.createRequestIn);
@@ -31,14 +29,12 @@ export default function RepositoryWelcome({
     async function load() {
       const currentLoad = ++generation;
       if (!(await flushVariableEdits()) || !current) return;
-      await api.missingRepositoryValues(collection.id).then(
-        (result) => {
-          if (current && currentLoad === generation) setMissing(result);
-        },
-        (error) => {
-          if (current) useWorkspaceStore.getState().setError(error);
-        },
-      );
+      try {
+        const result = await api.missingRepositoryValues(collection.id);
+        if (current && currentLoad === generation) setMissing(result);
+      } catch (error) {
+        if (current) useWorkspaceStore.getState().setError(error);
+      }
     }
     void load();
     window.addEventListener("conductor:variables-closed", load);

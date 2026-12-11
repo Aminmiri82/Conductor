@@ -416,7 +416,7 @@ fn promoting_a_local_value_updates_only_its_scope_and_removes_the_override() {
     ] {
         let target = values::target(&connection, scope).unwrap().unwrap();
         let preview = values::preview_share(&connection, &target, "region").unwrap();
-        assert!(preview.destination.ends_with(path));
+        assert_eq!(Path::new(&preview.destination), directory.join(path));
         assert_eq!(preview.value, value);
         assert_eq!(preview.required, required);
         values::edit_shared(
