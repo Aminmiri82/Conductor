@@ -64,6 +64,7 @@ export function AppTopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
           {environments.map((environment) => (
             <SelectItem key={environment.id} value={environment.id}>
               {environment.name}
+              {environment.privateFile ? " · Private" : ""}
             </SelectItem>
           ))}
         </SelectContent>

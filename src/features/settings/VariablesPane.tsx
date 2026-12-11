@@ -18,6 +18,7 @@ import {
   Plus,
   Power,
   Trash2,
+  Undo2,
   Upload,
 } from "lucide-react";
 import { CellInput, Row, TableFrame } from "@/components/EditableTable";
@@ -37,6 +38,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  EnvironmentDialog,
+  type EnvironmentDialogMode,
+} from "./EnvironmentDialog";
 import { api } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import type {
@@ -139,6 +144,16 @@ export function VariablesPane({
     ) ??
     environments[0];
   const selectedEnvironmentId = selectedEnvironment?.id ?? "";
+  const privateFile =
+    scope === "environment" ? selectedEnvironment?.privateFile : undefined;
+  const sharedFile =
+    scope === "collection"
+      ? "variables/collection/collection.json"
+      : selectedEnvironment?.sharedFile;
+  const localFile =
+    privateFile ?? sharedFile?.replace(/\.json$/, ".local.json");
+  const [dialog, setDialog] = useState<EnvironmentDialogMode>();
+  const [moving, setMoving] = useState(false);
   const repositoryBacked = linked && scope !== "global";
   const repositoryVersion = useWorkspaceStore((state) =>
     repositoryBacked
@@ -497,6 +512,10 @@ export function VariablesPane({
 
   async function createEnvironment() {
     if (!selectedCollectionId) return;
+    if (linked) {
+      setDialog({ kind: "create" });
+      return;
+    }
     try {
       const environmentId = await api.createEnvironment(
         selectedCollectionId,
@@ -510,8 +529,45 @@ export function VariablesPane({
     }
   }
 
+  async function showEnvironment(id: string, replace = false) {
+    await loadEnvironments();
+    chooseEnvironment(id);
+    if (replace && activeEnvironmentId === selectedEnvironmentId)
+      await selectEnvironment(selectedCollectionId, id);
+  }
+
+  async function makePrivate() {
+    if (moving || !selectedEnvironment) return;
+    setMoving(true);
+    try {
+      if (
+        !(await confirm(
+          `Make “${selectedEnvironment.name}” private? Conductor will save your current values in ${localFile} and remove ${sharedFile}. Committing the deletion removes it for teammates. Earlier values remain in Git history.`,
+          { kind: "warning", okLabel: "Make private", cancelLabel: "Cancel" },
+        ))
+      )
+        return;
+      await autosaver.flush();
+      await showEnvironment(
+        await api.privateEnvironment({
+          kind: "move",
+          environmentId: selectedEnvironment.id,
+        }),
+        true,
+      );
+    } catch (error) {
+      useWorkspaceStore.getState().setError(error);
+    } finally {
+      setMoving(false);
+    }
+  }
+
   async function duplicateSelectedEnvironment() {
-    if (!selectedEnvironmentId) return;
+    if (!selectedEnvironment) return;
+    if (linked) {
+      setDialog({ kind: "copy", source: selectedEnvironment });
+      return;
+    }
     try {
       // The copy must include edits still waiting to save.
       await autosaver.flush();
@@ -538,15 +594,19 @@ export function VariablesPane({
   // The selection falls back on its own when the selected one goes; see
   // `selectedEnvironment`.
   async function deleteEnvironment(deletedId: string) {
-    const name = environments.find((e) => e.id === deletedId)?.name;
+    const { name, privateFile: file } =
+      environments.find((e) => e.id === deletedId) ?? {};
     const confirmed = await confirm(
-      linked
-        ? `Remove environment "${name}" from the repository? Its local values are kept if it returns on another branch.`
-        : `Delete environment "${name}"?`,
+      file
+        ? `Delete .conductor/${file}? This deletes its local values.`
+        : linked
+          ? `Remove environment "${name}" from the repository? Any remaining local file becomes a private environment.`
+          : `Delete environment "${name}"?`,
       { kind: "warning" },
     );
     if (!confirmed) return;
     try {
+      await autosaver.flush();
       await api.deleteEnvironment(deletedId);
       await loadEnvironments();
       // Deleting the active environment leaves the collection with none
@@ -705,9 +765,8 @@ export function VariablesPane({
                   </RowAction>
                 )}
                 {repositoryBacked &&
-                variable.origin === "local" &&
-                !variable.presentation?.editShared &&
-                variable.enabled &&
+                !privateFile &&
+                (variable.origin === "local" || missingSecret) &&
                 !duplicate &&
                 variable.key.trim() ? (
                   <Button
@@ -738,11 +797,13 @@ export function VariablesPane({
                 variable.presentation?.removal === "useShared" ? (
                   <Button
                     variant="ghost"
-                    size="sm"
-                    className="h-7 gap-1 px-1 text-[11px] text-[var(--app-dim)]"
+                    size="icon"
+                    title="Use shared value"
+                    aria-label="Use shared value"
+                    className="size-6 text-[var(--app-dim)]"
                     onClick={() => removeVariable(index)}
                   >
-                    Use shared value
+                    <Undo2 className="size-3.5" />
                   </Button>
                 ) : variable.presentation?.removal !== "none" && !unfilled ? (
                   <RowAction
@@ -825,19 +886,30 @@ export function VariablesPane({
         </p>
       ) : null}
       {repositoryBacked && target ? (
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <p className="text-xs text-[var(--app-dim)]">
-            Table edits are saved in .conductor/local.json.
-          </p>
-          <Button
-            variant="ghost"
-            className={outlineButton}
-            onClick={() => setSharedEdit({ target })}
-          >
-            <Lock className="size-3.5" />
-            Declare required secret
-          </Button>
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-[var(--app-dim)]">
+          {!privateFile ? (
+            <Button
+              variant="ghost"
+              className={cn(outlineButton, "ml-auto")}
+              onClick={() => setSharedEdit({ target })}
+            >
+              <Lock className="size-3.5" />
+              Declare required secret
+            </Button>
+          ) : (
+            <span>Private environment</span>
+          )}
         </div>
+      ) : null}
+      {dialog ? (
+        <EnvironmentDialog
+          mode={dialog}
+          collectionId={selectedCollectionId}
+          variables={variables}
+          prepare={autosaver.flush}
+          onClose={() => setDialog(undefined)}
+          onSaved={(id) => showEnvironment(id, dialog.kind === "share")}
+        />
       ) : null}
       {sharedEdit ? (
         <SharedVariableDialog
@@ -871,6 +943,12 @@ export function VariablesPane({
               items={environments.map((environment) => ({
                 id: environment.id,
                 name: environment.name,
+                badge: environment.privateFile ? (
+                  <Lock
+                    aria-label="Private"
+                    className="size-3 shrink-0 text-[var(--app-dim)]"
+                  />
+                ) : undefined,
                 markTitle:
                   environment.id === activeEnvironmentId
                     ? "Active for sending"
@@ -964,6 +1042,29 @@ export function VariablesPane({
                         <DropdownMenuShortcut>⌘N</DropdownMenuShortcut>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
+                      {linked ? (
+                        privateFile ? (
+                          <DropdownMenuItem
+                            onSelect={() =>
+                              setDialog({
+                                kind: "share",
+                                source: selectedEnvironment,
+                              })
+                            }
+                          >
+                            <LockOpen />
+                            Make shared…
+                          </DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem
+                            disabled={moving}
+                            onSelect={() => void makePrivate()}
+                          >
+                            <Lock />
+                            Make private…
+                          </DropdownMenuItem>
+                        )
+                      ) : null}
                       <DropdownMenuItem
                         onSelect={() => void duplicateSelectedEnvironment()}
                       >

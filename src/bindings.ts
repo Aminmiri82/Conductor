@@ -10,7 +10,7 @@ export const commands = {
 	getWorkspaceState: (key: string) => __TAURI_INVOKE<FrontendJson | null>("get_workspace_state", { key }),
 	setWorkspaceState: (key: string, value: FrontendJson) => __TAURI_INVOKE<null>("set_workspace_state", { key, value }),
 	/**
-	 *  Linked edits replace one local.json per repository. Other scopes use the
+	 *  Linked edits replace one .local.json file per scope. Other scopes use the
 	 *  SQLite transaction.
 	 */
 	applyVariableChanges: (changes: VariableChange[]) => __TAURI_INVOKE<boolean>("apply_variable_changes", { changes }),
@@ -19,6 +19,7 @@ export const commands = {
 	 *  Returns the same shape as an import so the sidebar can switch to it at once.
 	 */
 	createCollection: (name: string) => __TAURI_INVOKE<ImportedCollection>("create_collection", { name }),
+	privateEnvironment: (action: PrivateEnvironmentAction) => __TAURI_INVOKE<string>("private_environment", { action }),
 	createEnvironment: (input: CreateEnvironmentInput) => __TAURI_INVOKE<string>("create_environment", { input }),
 	createFolder: (collectionId: string, parentId: string | null, position: number) => __TAURI_INVOKE<CreateFolderResult>("create_folder", { collectionId, parentId, position }),
 	createRequest: (collectionId: string, parentId: string | null, position: number) => __TAURI_INVOKE<CreateRequestResult>("create_request", { collectionId, parentId, position }),
@@ -55,11 +56,12 @@ export const commands = {
 	 */
 	importPostmanCollection: (path: string) => __TAURI_INVOKE<ImportedCollection>("import_postman_collection", { path }),
 	inspectRepository: (root: string) => __TAURI_INVOKE<boolean>("inspect_repository", { root }),
-	openRepository: (root: string, create: boolean, sourceCollectionId: string | null, preview: RepositoryPublishScope[] | null) => __TAURI_INVOKE<ImportedCollection>("open_repository", { root, create, sourceCollectionId, preview }),
+	openRepository: (root: string, create: boolean, sourceCollectionId: string | null, preview: RepositoryPublishScope[] | null, linkExisting: boolean) => __TAURI_INVOKE<ImportedCollection>("open_repository", { root, create, sourceCollectionId, preview, linkExisting }),
 	previewRepositoryPublish: (sourceCollectionId: string) => __TAURI_INVOKE<RepositoryPublishScope[]>("preview_repository_publish", { sourceCollectionId }),
 	previewVariableShare: (target: VariableTarget, key: string) => __TAURI_INVOKE<SharePreview>("preview_variable_share", { target, key }),
 	refreshRepositories: (linkedCollections: CollectionSummary[]) => __TAURI_INVOKE<RepositoryRefresh>("refresh_repositories", { linkedCollections }),
 	relinkRepository: (collectionId: string, root: string) => __TAURI_INVOKE<CollectionSummary[]>("relink_repository", { collectionId, root }),
+	unlinkRepository: (collectionId: string, deleteFromRoot: string | null) => __TAURI_INVOKE<[ImportedCollection, string | null]>("unlink_repository", { collectionId, deleteFromRoot }),
 	saveRepositoryRequestAsNew: (request: RequestDetail) => __TAURI_INVOKE<CreateRequestResult>("save_repository_request_as_new", { request }),
 	listCollectionStats: () => __TAURI_INVOKE<CollectionStats[]>("list_collection_stats"),
 	listCollections: () => __TAURI_INVOKE<CollectionSummary[]>("list_collections"),
@@ -227,6 +229,7 @@ export type DiscardResponsesInput = {
 };
 
 export type DuplicateEnvironmentInput = {
+	name: string | null,
 	environmentId: string,
 };
 
@@ -241,6 +244,8 @@ export type DuplicateRequestResult = {
 
 export type EnvironmentSummary = {
 	id: string,
+	privateFile?: string | null,
+	sharedFile?: string | null,
 	/**  The collection that owns this environment. */
 	collectionId: string,
 	name: string,
@@ -301,6 +306,8 @@ export type MoveNodeInput = {
 	position: number,
 };
 
+export type PrivateEnvironmentAction = { kind: "create"; collectionId: string; name: string } | { kind: "copy"; environmentId: string; name: string } | { kind: "share"; environmentId: string; name: string; values: { [key in string]: string } } | { kind: "move"; environmentId: string } | { kind: "rename"; environmentId: string; name: string } | { kind: "delete"; environmentId: string };
+
 export type RenameEnvironmentInput = {
 	environmentId: string,
 	name: string,
@@ -316,6 +323,7 @@ export type RepositoryPublishScope = {
 	name: string,
 	sharedKeys: string[],
 	secretKeys: string[],
+	localByDefault: string[],
 };
 
 export type RepositoryRefresh = {
@@ -410,6 +418,8 @@ export type SendRequestResult = {
 };
 
 export type SharePreview = {
+	enabled: boolean,
+	previous: string | null,
 	destination: string,
 	key: string,
 	value: string,

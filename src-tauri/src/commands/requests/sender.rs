@@ -77,8 +77,14 @@ pub(crate) async fn send(
             .keys()
             .chain(&resolved.unresolved_variables)
             .any(|key| variables.relies_on_private_repository_value(key));
-        let refresh = uses_private
-            && repository::private_needs_refresh_for_send(&snapshot, &input.request.collection_id)?;
+        let uses_linked_variables = input.request.repository_revision.is_some()
+            && (!resolved.variable_values.is_empty() || !resolved.unresolved_variables.is_empty());
+        let refresh = (uses_private || uses_linked_variables)
+            && repository::private_needs_refresh_for_send(
+                &snapshot,
+                &input.request.collection_id,
+                input.environment_id.as_deref(),
+            )?;
         snapshot.commit()?;
         Ok((variables, resolved, refresh))
     };
@@ -86,12 +92,16 @@ pub(crate) async fn send(
         state.database.with_read_connection(read_context)?;
     if refresh {
         state.database.with_connection(|connection| {
-            repository::refresh_private_for_send(connection, &input.request.collection_id)
+            repository::refresh_private_for_send(
+                connection,
+                &input.request.collection_id,
+                input.environment_id.as_deref(),
+            )
         })?;
         (variables, resolved, refresh) = state.database.with_read_connection(read_context)?;
         if refresh {
             return Err(StorageError::InvalidInput(
-                ".conductor/local.json changed during Send. Try again.".into(),
+                "A .local.json file changed during Send. Try again.".into(),
             )
             .into());
         }
@@ -456,7 +466,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("conductor-send-{}", Uuid::new_v4()));
         fs::create_dir(&root).unwrap();
         let root = fs::canonicalize(root).unwrap();
-        let private_path = root.join(".conductor/local.json");
+        let private_path = root.join(".conductor/variables/collection/collection.local.json");
         let (collection_id, request_id) = app.seed(|connection| {
             let source = fixtures::collection(connection);
             fixtures::variable(
@@ -498,11 +508,7 @@ mod tests {
         };
         let auth = json!({ "authType": "bearer", "token": "{{token}}" });
 
-        fs::write(
-            &private_path,
-            br#"{"collection":{"token":"rotated-token",}}"#,
-        )
-        .unwrap();
+        fs::write(&private_path, br#"{"token":"rotated-token",}"#).unwrap();
         for _ in 0..2 {
             let result = send_to_server(auth.clone());
             assert!(
@@ -513,11 +519,7 @@ mod tests {
 
         send_to_server(json!(null)).unwrap();
         assert_eq!(server.only_request().header("authorization"), None);
-        fs::write(
-            &private_path,
-            br#"{"collection":{"token":"rotated-token"}}"#,
-        )
-        .unwrap();
+        fs::write(&private_path, br#"{"token":"rotated-token"}"#).unwrap();
         send_to_server(auth).unwrap();
         assert_eq!(
             server.only_request().header("authorization"),

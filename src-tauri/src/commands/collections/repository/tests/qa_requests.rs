@@ -82,7 +82,7 @@ fn new_environment_uses_a_portable_suffix_when_another_filename_differs_only_in_
     let mut connection = test_connection();
     let link = connect(&mut connection, &root.0, true, None).unwrap();
     let collection = &link.collection_id;
-    let directory = root.0.join(".conductor/environments");
+    let directory = root.0.join(".conductor/variables/environments");
     fs::create_dir_all(&directory).unwrap();
     let existing = directory.join("Development.json");
     let bytes = serde_json::to_vec(&json!({"id": Uuid::new_v4(), "name": "Hand edited"})).unwrap();
@@ -690,14 +690,20 @@ fn publishing_inline_credentials_keeps_them_local_and_leaves_the_original_intact
     let manifest = fs::read_to_string(root.0.join(".conductor/collection.json")).unwrap();
     assert!(!shared.contains("fixture-") && !manifest.contains("fixture-"));
     assert!(shared.contains("Bearer {{") && shared.contains("{{existing}}"));
-    let local: Value =
-        serde_json::from_slice(&fs::read(root.0.join(".conductor/local.json")).unwrap()).unwrap();
+    let local: Value = serde_json::from_slice(
+        &fs::read(
+            root.0
+                .join(".conductor/variables/collection/collection.local.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
     let published: Value = serde_json::from_str(&shared).unwrap();
     let auth = &published["requests"]["re-u-commande"]["auth"];
     for field in ["username", "password"] {
         let key = format::variable_reference(auth[field].as_str().unwrap()).unwrap();
         assert_eq!(
-            local["collection"][key]["value"],
+            local[key]["value"],
             if field == "username" {
                 "fixture-user"
             } else {

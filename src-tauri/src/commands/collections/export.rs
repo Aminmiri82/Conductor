@@ -624,7 +624,7 @@ fn read_environments(
     collection_id: &str,
 ) -> Result<Vec<PostmanEnvironment>, StorageError> {
     let mut statement = connection.prepare(
-        "SELECT id, name FROM environments WHERE collection_id = ? AND archived = 0 ORDER BY name",
+        "SELECT id, name FROM environments WHERE collection_id = ? AND archived = 0 AND private_file IS NULL ORDER BY name",
     )?;
     let environments = statement
         .query_map(params![collection_id], |row| {
@@ -1061,8 +1061,13 @@ mod tests {
             let linked = repository::connect(connection, &root, true, Some((&source, &preview)))
                 .unwrap();
             std::fs::write(
-                root.join(".conductor/local.json"),
-                br#"{"collection":{"collectionToken":"qa-private-collection-token","other":"local-only"},"environments":{"environment":{"token":"qa-private-environment-token","host":"personal.test","other":"local-only"}}}"#,
+                root.join(".conductor/variables/collection/collection.local.json"),
+                br#"{"collectionToken":"qa-private-collection-token","other":"local-only"}"#,
+            ).unwrap();
+            std::fs::write(root.join(".conductor/variables/environments/prod.local.json"),br#"{"token":"private-production"}"#).unwrap();
+            std::fs::write(
+                root.join(".conductor/variables/environments/environment.local.json"),
+                br#"{"token":"qa-private-environment-token","host":"personal.test","other":"local-only"}"#,
             )
             .unwrap();
             super::super::repository::refresh_all(connection).unwrap();
@@ -1077,6 +1082,9 @@ mod tests {
             &collection,
             include_environments,
         );
+        assert!(!directory
+            .join("Shop - prod.postman_environment.json")
+            .exists());
         let collection = std::fs::read_to_string(collection);
         let environment = include_environments.then(|| std::fs::read_to_string(environment));
         std::fs::remove_dir_all(directory).unwrap();

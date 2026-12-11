@@ -12,9 +12,12 @@ export async function openRepository(
   create: boolean,
   source: string | null,
   preview?: RepositoryPublishScope[],
+  linkExisting = false,
 ) {
   const get = useWorkspaceStore.getState;
-  const approved = await mayDiscardDrafts(get, { copySource: source });
+  const approved = await mayDiscardDrafts(get, {
+    copySource: linkExisting ? null : source,
+  });
   if (!approved) return false;
   await waitForRepositoryRefresh();
   const opened = await api.openRepository(
@@ -22,6 +25,7 @@ export async function openRepository(
     create,
     source,
     preview ?? null,
+    linkExisting,
   );
   const switched = await showCollection(opened, approved);
   await get().loadEnvironments();

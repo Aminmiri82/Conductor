@@ -18,7 +18,7 @@ use commands::collections::{
     get_collection_profile, get_collection_tree, import_postman_collection, inspect_repository,
     list_collection_stats, list_collections, move_node, open_repository,
     pick_and_import_postman_collection, preview_repository_publish, refresh_repositories,
-    relink_repository, rename_collection, rename_folder,
+    relink_repository, rename_collection, rename_folder, unlink_repository,
 };
 use commands::requests::{
     create_request, discard_responses, duplicate_request, get_request, get_response_body,
@@ -28,7 +28,7 @@ use commands::requests::{
 use commands::variables::{
     apply_variable_changes, create_environment, delete_environment, duplicate_environment,
     get_shared_variable, import_postman_environment, list_environments, list_variables,
-    preview_variable_share, rename_environment, save_shared_variable,
+    preview_variable_share, private_environment, rename_environment, save_shared_variable,
 };
 use commands::workspace_state::{get_workspace_state, set_workspace_state};
 use storage::Database;
@@ -102,6 +102,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_workspace_state,
             apply_variable_changes,
             create_collection,
+            private_environment,
             create_environment,
             create_folder,
             create_request,
@@ -123,6 +124,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             preview_variable_share,
             refresh_repositories,
             relink_repository,
+            unlink_repository,
             save_repository_request_as_new,
             list_collection_stats,
             list_collections,

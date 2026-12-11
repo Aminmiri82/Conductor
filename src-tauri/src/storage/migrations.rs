@@ -23,11 +23,12 @@ pub fn run(connection: &Connection) -> Result<(), StorageError> {
         return Ok(());
     }
 
-    let (has_environment_owner, has_repository_links) = connection.query_row(
+    let (has_environment_owner, has_repository_links, has_private_files) = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('environments') WHERE name = 'collection_id'),
-                EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'repository_links')",
+                EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'repository_links'),
+                EXISTS(SELECT 1 FROM pragma_table_info('environments') WHERE name = 'private_file')",
         [],
-        |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
+        |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?, row.get::<_,bool>(2)?)),
     )?;
     if !has_environment_owner {
         rebuild_without_foreign_keys(
@@ -43,6 +44,11 @@ pub fn run(connection: &Connection) -> Result<(), StorageError> {
         tx.commit()?;
     }
 
+    if !has_private_files {
+        let tx = connection.unchecked_transaction()?;
+        tx.execute_batch(include_str!("schema/004_private_environments.sql"))?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -81,6 +87,25 @@ fn rebuild_without_foreign_keys(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_file_upgrade_keeps_existing_environments_shared() {
+        let db = Connection::open_in_memory().unwrap();
+        run(&db).unwrap();
+        db.execute_batch("ALTER TABLE environments DROP COLUMN private_file;")
+            .unwrap();
+        let collection = crate::fixtures::collection(&db);
+        let id = crate::fixtures::environment(&db, &collection);
+        run(&db).unwrap();
+        run(&db).unwrap();
+        assert!(db
+            .query_row(
+                "SELECT private_file IS NULL FROM environments WHERE id=?",
+                [id],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap());
+    }
 
     #[test]
     fn initialization_recovers_if_the_schema_was_written_before_the_version() {
@@ -134,6 +159,7 @@ mod tests {
                 connection.execute_batch(
                     "DROP TABLE repository_variables;
                      DROP TABLE repository_pending_publishes;
+                     ALTER TABLE environments DROP COLUMN private_file;
                      ALTER TABLE environments DROP COLUMN archived;
                      DROP TABLE repository_request_groups;
                      DROP TABLE repository_files;

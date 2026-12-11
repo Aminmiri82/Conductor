@@ -22,32 +22,36 @@ use super::{
     format, input, local_id, lock_root, read_manifest, remote_id, MANIFEST,
 };
 
-pub(crate) const LOCAL: &str = "local.json";
+pub(crate) const LOCAL: &str = "variables/collection/collection.local.json";
+pub(crate) const COLLECTION: &str = "variables/collection/collection.json";
+const ENVIRONMENTS: &str = "variables/environments";
+pub(super) fn local_path(stem: Option<&str>) -> String {
+    stem.map_or_else(
+        || LOCAL.to_owned(),
+        |stem| format!("{ENVIRONMENTS}/{stem}.local.json"),
+    )
+}
+fn private_stem(path: &str) -> &str {
+    path.trim_start_matches("variables/environments/")
+        .trim_end_matches(".local.json")
+}
 pub(super) const IGNORE: &str = ".gitignore";
+pub(crate) mod private;
+
 const IGNORE_RULES: [&str; 4] = [
-    "/local.json",
-    "/.local.json-*.tmp",
+    "*.local.json",
+    ".local.json-*.tmp",
     ".conductor-*.tmp",
     ".*.conductor-deleted-*.tmp",
 ];
 
 type Entries = BTreeMap<String, LocalValue>;
 
-#[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Default, PartialEq)]
 pub(super) struct LocalValues {
-    #[serde(
-        default,
-        deserialize_with = "format::unique_keys",
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
     collection: Entries,
-    #[serde(
-        default,
-        deserialize_with = "format::unique_keys",
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
     environments: BTreeMap<String, EnvironmentEntries>,
+    names: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
@@ -68,6 +72,10 @@ impl<'de> Deserialize<'de> for LocalValue {
 
             fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
                 formatter.write_str("a string or an object with local value options")
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(LocalValue::new(String::new(), true, true))
             }
 
             fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
@@ -127,6 +135,13 @@ impl LocalValue {
 }
 
 impl LocalValues {
+    #[cfg(test)]
+    pub(super) fn fixture(bytes: &[u8]) -> Self {
+        Self {
+            collection: serde_json::from_slice(bytes).unwrap(),
+            ..Default::default()
+        }
+    }
     fn entries(&self, environment: Option<&str>) -> Option<&Entries> {
         match environment {
             Some(stem) => self.environments.get(stem).map(|entries| &entries.0),
@@ -142,35 +157,22 @@ impl LocalValues {
     }
 }
 
-fn environment_stem(path: &str) -> &str {
-    path.strip_prefix("environments/")
+pub(super) fn environment_stem(path: &str) -> &str {
+    path.strip_prefix("variables/environments/")
         .and_then(|name| name.strip_suffix(".json"))
-        .expect("environment files use environments/<stem>.json")
+        .expect("environment files use variables/environments/<stem>.json")
 }
 
 pub(super) fn reserve_environment_paths(
     root: &Path,
     slugs: &mut format::Slugs,
 ) -> Result<(), StorageError> {
-    for stem in read(root)?.environments.keys() {
-        slugs.reserve(&format!("environments/{stem}"));
-    }
-    Ok(())
-}
-
-pub(super) fn report_orphans(files: &Files, local: &LocalValues, issues: &mut Vec<super::Issue>) {
-    for stem in local.environments.keys() {
-        if !matches!(
-            files
-                .get(&format!("environments/{stem}.json"))
-                .map(|file| &file.entity),
-            Some(Entity::Environment(_))
-        ) {
-            issues.push(format!(
-                ".conductor/local.json: environment key {stem:?} is orphaned. Rename the key to match an environment filename stem to use its values."
-            ).into());
+    for path in format::list(root, ENVIRONMENTS)? {
+        if let Some(base) = path.strip_suffix(".local.json") {
+            slugs.reserve(base);
         }
     }
+    Ok(())
 }
 
 pub(super) fn ensure_ignore(root: &Path) -> Result<(), StorageError> {
@@ -209,7 +211,23 @@ fn git(root: &Path, arguments: &[&str]) -> std::io::Result<Output> {
 }
 
 pub(super) fn check_private(root: &Path, names: &[&str]) -> Result<(), StorageError> {
-    // A nested checkout may track the same local.json independently of its parent.
+    // A nested checkout can track private files independently of its parent.
+    for dir in [
+        "variables",
+        "variables/environments",
+        "variables/collection",
+    ] {
+        if names.iter().any(|name| name.starts_with(dir))
+            && root
+                .join(".conductor")
+                .join(dir)
+                .join(".git")
+                .try_exists()
+                .map_err(|_| private_error())?
+        {
+            return Err(private_error());
+        }
+    }
     match fs::symlink_metadata(root.join(".conductor/.git")) {
         Ok(_) => {
             return Err(input(
@@ -327,42 +345,119 @@ pub(super) fn staging_directories(root: &Path) -> Result<Vec<PathBuf>, StorageEr
 }
 
 fn private_error() -> StorageError {
-    input("Cannot write private values. Make sure .conductor/local.json and its temporary files are ignored by Git and untracked.")
+    input("Cannot write private values. Make sure *.local.json and its temporary files are ignored by Git and untracked.")
 }
 
-fn read_document(root: &Path) -> Result<(Option<Vec<u8>>, LocalValues), StorageError> {
-    let bytes = format::read(root, LOCAL)?;
-    let mut document = LocalValues::default();
+fn read_file(root: &Path, path: &str) -> Result<(Option<Vec<u8>>, Entries), StorageError> {
+    let bytes = format::read(root, path)?;
+    let mut entries = Entries::new();
     if let Some(contents) = &bytes {
-        document = format::decode_local_json(contents)?;
-        for entries in document.environments.values() {
-            validate_entries(&entries.0)?;
+        entries = format::decode_local_json::<EnvironmentEntries>(path, contents)?.0;
+        if path != LOCAL {
+            if let Some(name) = entries.remove("$name") {
+                if !matches!(name,LocalValue::Plain(ref n) if !n.trim().is_empty()) {
+                    return Err(input(format!("Invalid $name in {path}")));
+                }
+                validate_entries(&entries)?;
+                entries.insert("$name".into(), name);
+                return Ok((bytes, entries));
+            }
         }
-        validate_entries(&document.collection)?;
+        validate_entries(&entries)?;
     }
-    Ok((bytes, document))
+    Ok((bytes, entries))
+}
+
+// Only refresh visits every scope. An editor or script reads its own pair.
+fn load_local(root: &Path, files: Option<&Files>) -> Result<(LocalValues, bool), StorageError> {
+    let mut paths: BTreeMap<String, &BTreeSet<String>> = BTreeMap::new();
+    let empty = BTreeSet::new();
+    paths.insert(LOCAL.into(), &empty);
+    for path in format::list(root, ENVIRONMENTS)? {
+        if format::private_filename(&path) {
+            paths.insert(path, &empty);
+        }
+    }
+    if let Some(files) = files {
+        for (env, _, secrets) in shared_scopes(files) {
+            if !secrets.is_empty() {
+                paths.insert(local_path(env.map(|env| env.stem)), secrets);
+            }
+        }
+    }
+    let mut local = LocalValues::default();
+    let mut changed = false;
+    let mut total = 0;
+    for (path, secrets) in paths {
+        let (bytes, mut entries) = read_file(root, &path)?;
+        if let Some(bytes) = &bytes {
+            total += bytes.len();
+            if total > format::MAX_FILE_BYTES as usize {
+                return Err(input("Local variables exceed 16 MiB."));
+            }
+        }
+        if secrets.iter().any(|key| !entries.contains_key(key)) {
+            let before = entries.clone();
+            for key in secrets {
+                entries
+                    .entry(key.clone())
+                    .or_insert_with(|| LocalValue::Plain(String::new()));
+            }
+            write_file(root, &path, bytes.as_deref(), &before, &entries)?;
+            changed = true;
+        }
+        if path == LOCAL {
+            local.collection = entries;
+        } else {
+            let stem = private_stem(&path);
+            if let Some(LocalValue::Plain(name)) = entries.remove("$name") {
+                local.names.insert(stem.into(), name);
+            }
+            local
+                .environments
+                .insert(stem.into(), EnvironmentEntries(entries));
+        }
+    }
+    Ok((local, changed))
 }
 
 fn validate_entries(entries: &Entries) -> Result<(), StorageError> {
     if entries.keys().any(|key| !format::valid_variable_key(key)) {
         return Err(input(
-            ".conductor/local.json: variable keys must be nonempty and trimmed.",
+            "*.local.json: variable keys must be nonempty and trimmed.",
         ));
     }
     Ok(())
 }
 
 pub(super) fn read(root: &Path) -> Result<LocalValues, StorageError> {
-    Ok(read_document(root)?.1)
+    Ok(load_local(root, None)?.0)
 }
 
-fn write(
+// Only a paired override is disposable. An empty standalone file defines an environment.
+fn write_override(
     root: &Path,
+    path: &str,
     bytes: Option<&[u8]>,
-    before: &LocalValues,
-    after: &LocalValues,
+    before: &Entries,
+    after: &Entries,
 ) -> Result<(), StorageError> {
-    if before == after {
+    if after.keys().all(|key| key == "$name") {
+        check_private(root, &[path])?;
+        format::replace(root, path, bytes, None)?;
+        return format::sync_directories(root, [path]);
+    }
+    write_file(root, path, bytes, before, after)
+}
+
+fn write_file(
+    root: &Path,
+    path: &str,
+    bytes: Option<&[u8]>,
+    before: &Entries,
+    after: &Entries,
+) -> Result<(), StorageError> {
+    if before == after && bytes.is_some() {
         return Ok(());
     }
     let next = if let Some(bytes) = bytes {
@@ -370,8 +465,8 @@ fn write(
     } else {
         format::encode(after)?
     };
-    format::replace(root, LOCAL, bytes, Some(&next))?;
-    format::sync_directories(root, [LOCAL])
+    format::replace(root, path, bytes, Some(&next))?;
+    format::sync_directories(root, [path])
 }
 
 fn update_json<T: Serialize>(bytes: &[u8], before: &T, after: &T) -> Result<Vec<u8>, StorageError> {
@@ -465,15 +560,17 @@ fn write_json(
 }
 
 pub(super) fn write_local(root: &Path, values: &LocalValues) -> Result<(), StorageError> {
-    let (bytes, before) = read_document(root)?;
-    let mut local = before.clone();
-    insert_missing(&mut local.collection, &values.collection);
-    for (stem, values) in &values.environments {
-        if !values.0.is_empty() {
-            insert_missing(local.entries_mut(Some(stem)), &values.0);
-        }
+    for stem in std::iter::once(None).chain(values.environments.keys().map(|s| Some(s.as_str()))) {
+        let Some(incoming) = values.entries(stem).filter(|map| !map.is_empty()) else {
+            continue;
+        };
+        let path = local_path(stem);
+        let (bytes, before) = read_file(root, &path)?;
+        let mut next = before.clone();
+        insert_missing(&mut next, incoming);
+        write_file(root, &path, bytes.as_deref(), &before, &next)?;
     }
-    write(root, bytes.as_deref(), &before, &local)
+    Ok(())
 }
 
 fn insert_missing(entries: &mut Entries, incoming: &Entries) {
@@ -541,6 +638,13 @@ fn shared_scopes(
         )),
         Entity::Request(_) => None,
     })
+}
+
+pub(super) fn fill_missing(
+    root: &Path,
+    files: &Files,
+) -> Result<(LocalValues, bool), StorageError> {
+    load_local(root, Some(files))
 }
 
 pub(super) fn cache(
@@ -632,7 +736,11 @@ fn cache_scope(
         let (effective, enabled, sensitive) = match value {
             Some(value) => {
                 let (value, enabled, sensitive) = value.fields();
-                (Some(value), enabled, sensitive || required)
+                (
+                    Some(value),
+                    enabled && (!required || !value.is_empty()),
+                    sensitive || required,
+                )
             }
             None => (shared, shared.is_some(), required),
         };
@@ -735,29 +843,15 @@ pub(super) fn write_new_environments<'a>(
     root: &Path,
     files: impl Iterator<Item = (&'a str, &'a File)>,
 ) -> Result<(), StorageError> {
-    let mut values = LocalValues::default();
     for (path, file) in files {
         let scope = local_id(collection_id, file.entity.id());
         let entries = cached_entries(connection, collection_id, &scope)?;
         if !entries.is_empty() {
-            values
-                .environments
-                .insert(environment_stem(path).into(), EnvironmentEntries(entries));
+            let path = local_path(Some(environment_stem(path)));
+            write_file(root, &path, None, &Entries::new(), &entries)?;
         }
     }
-    if values.environments.is_empty() {
-        return Ok(());
-    }
-    let (bytes, before) = read_document(root)?;
-    let mut after = before.clone();
-    for (stem, entries) in values.environments {
-        if after.environments.insert(stem, entries).is_some() {
-            return Err(input(
-                "local.json changed while creating the environment. Retry the operation.",
-            ));
-        }
-    }
-    write(root, bytes.as_deref(), &before, &after)
+    Ok(())
 }
 
 pub(crate) struct Target {
@@ -765,6 +859,7 @@ pub(crate) struct Target {
     scope_id: String,
     root: PathBuf,
     manifest_id: String,
+    pub(crate) private_file: Option<String>,
 }
 
 pub(crate) fn target(
@@ -776,7 +871,7 @@ pub(crate) fn target(
     let Some(scope) = scope else { return Ok(None) };
     Ok(connection
         .prepare_cached(
-            "SELECT root, collection_id, manifest_id FROM repository_links
+            "SELECT root, collection_id, manifest_id, (SELECT private_file FROM environments WHERE id=?2) FROM repository_links
              WHERE collection_id = COALESCE(?1, (SELECT collection_id FROM environments WHERE id = ?2))",
         )?
         .query_row(params![collection_id, environment_id], |row| {
@@ -785,6 +880,7 @@ pub(crate) fn target(
                 collection_id: row.get(1)?,
                 scope_id: scope.into(),
                 manifest_id: row.get(2)?,
+                private_file: row.get(3)?,
             })
         })
         .optional()?)
@@ -868,8 +964,11 @@ impl Target {
         };
         let path = paths.get(&self.scope_id).ok_or_else(stale)?;
         let bytes = format::read(&self.root, path)?.ok_or_else(stale)?;
-        let environment =
-            format::parse_environment(&bytes).map_err(|error| format::at_path(path, error))?;
+        let environment = format::parse_variables(
+            &bytes,
+            Some((environment_stem(path), Some(remote_id(&self.scope_id)))),
+        )
+        .map_err(|error| format::at_path(path, error))?;
         if environment.id != remote_id(&self.scope_id) {
             return Err(stale());
         }
@@ -881,19 +980,22 @@ fn shared_file(
     connection: &Connection,
     target: &Target,
 ) -> Result<(String, Vec<u8>, Shared), StorageError> {
-    let manifest = read_manifest(&target.root, Some(&target.manifest_id))?;
+    if target.private_file.is_some() {
+        return Err(input("Private environments cannot share variables."));
+    }
+    read_manifest(&target.root, Some(&target.manifest_id))?;
     if target.scope_id == target.collection_id {
-        let Entity::Manifest(entity) = manifest.entity else {
-            unreachable!("read_manifest returns a manifest");
-        };
-        return Ok((
-            MANIFEST.into(),
-            manifest.contents,
+        let bytes = format::read(&target.root, COLLECTION)?.unwrap_or_default();
+        let shared = if bytes.is_empty() {
+            Shared::default()
+        } else {
+            let data = format::parse_variables(&bytes, None)?;
             Shared {
-                values: entity.values,
-                secrets: entity.secrets,
-            },
-        ));
+                values: data.values,
+                secrets: data.secrets,
+            }
+        };
+        return Ok((COLLECTION.into(), bytes, shared));
     }
     let paths = environment_paths(connection, &target.collection_id)?;
     let (path, bytes, environment) = target.read_environment(&paths)?;
@@ -922,50 +1024,25 @@ pub(crate) fn read_shared(
 struct Promotion {
     preview: SharePreview,
     bytes: Option<Vec<u8>>,
-    local: LocalValues,
+    local: Entries,
 }
 
 fn local_scope(path: &str) -> Option<&str> {
-    (path != MANIFEST).then(|| environment_stem(path))
+    (path != COLLECTION).then(|| environment_stem(path))
 }
 
-// Only an explicit promotion reads all saved auth. Recheck disk on confirmation
-// so a new credential reference cannot slip past an earlier preview.
 fn promotion(
     target: &Target,
     path: &str,
     shared: &Shared,
     key: &str,
 ) -> Result<Promotion, StorageError> {
-    if shared.values.contains_key(key) {
-        return Err(input(
-            "A shared value already exists. Refresh and use Edit shared value.",
-        ));
-    }
-    let (bytes, local) = read_document(&target.root)?;
+    let (bytes, local) = read_file(&target.root, &local_path(local_scope(path)))?;
     let (value, enabled, sensitive) = local
-        .entries(local_scope(path))
-        .and_then(|entries| entries.get(key))
+        .get(key)
         .ok_or_else(|| input("Save the local variable before sharing it."))?
         .fields();
     let required = shared.secrets.contains(key);
-    if !enabled || (required && value.is_empty()) {
-        return Err(input(
-            "Enable the variable and fill in any missing secret before sharing.",
-        ));
-    }
-    let (files, _, issues) = super::scan(
-        &target.root,
-        Some(&target.manifest_id),
-        &Default::default(),
-        &Default::default(),
-    )?;
-    if !issues.is_empty() {
-        return Err(input("Resolve repository issues before sharing a local value. Conductor could not verify all credentials."));
-    }
-    if credential_keys(&files).contains(key) {
-        return Err(input("This variable is used in authentication or a credential header. Its value must stay local."));
-    }
     Ok(Promotion {
         preview: SharePreview {
             destination: target
@@ -977,6 +1054,8 @@ fn promotion(
             key: key.into(),
             value: value.into(),
             required,
+            enabled,
+            previous: shared.values.get(key).cloned(),
             sensitive,
         },
         bytes,
@@ -1015,7 +1094,7 @@ pub(crate) fn edit_shared(
                     "The variable or destination changed. Review it again before sharing.",
                 ));
             }
-            check_private(&target.root, &[LOCAL])?;
+            check_private(&target.root, &[&local_path(local_scope(&path))])?;
             after.secrets.remove(key);
             after.values.insert(key.into(), preview.value);
             cleanup = Some(current);
@@ -1040,19 +1119,35 @@ pub(crate) fn edit_shared(
                     "The key {key:?} already has a shared value. Choose a different name."
                 )));
             }
+            let mut placeholder = LocalValues::default();
+            placeholder
+                .entries_mut(local_scope(&path))
+                .insert(key.into(), LocalValue::Plain(String::new()));
+            write_local(&target.root, &placeholder)?;
             if !after.secrets.insert(key.into()) {
                 return Ok(());
             }
         }
     }
-    let next = update_json(&bytes, &before, &after)?;
-    format::replace(&target.root, &path, Some(&bytes), Some(&next))?;
+    let previous = format::shared_map(&before.values, &before.secrets);
+    let next = format::shared_map(&after.values, &after.secrets);
+    let encoded = if bytes.is_empty() {
+        format::encode(&next)?
+    } else {
+        update_json(&bytes, &previous, &next)?
+    };
+    format::replace(
+        &target.root,
+        &path,
+        (!bytes.is_empty()).then_some(bytes.as_slice()),
+        Some(&encoded),
+    )?;
     format::sync_directories(&target.root, [path.as_str()])?;
     // Install the default first. A failed cleanup leaves a recoverable override.
     if let Some(current) = cleanup {
         let mut next = current.local.clone();
-        next.entries_mut(local_scope(&path)).remove(key);
-        write(&target.root, current.bytes.as_deref(), &current.local, &next)
+        next.remove(key);
+        write_override(&target.root,&local_path(local_scope(&path)),current.bytes.as_deref(),&current.local,&next)
             .map_err(|_| input("The shared value was saved, but the local override could not be removed. Refresh and review it before choosing Use shared value."))?;
     }
     Ok(())
@@ -1069,79 +1164,76 @@ fn environment_paths(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-fn update<'a>(
+fn update(
     connection: &Connection,
     target: &Target,
-    targets: impl Iterator<Item = &'a Target>,
-    edits: &[(&Target, &VariableChange)],
-    operation: impl FnOnce(&mut LocalValues, &BTreeMap<&str, Option<&str>>) -> Result<(), StorageError>,
+    edit: Option<&VariableChange>,
+    operation: impl FnOnce(&mut Entries, &BTreeSet<String>) -> Result<(), StorageError>,
 ) -> Result<bool, StorageError> {
     let _lock = lock_root(&target.root)?;
     read_manifest(&target.root, Some(&target.manifest_id))?;
-    let (bytes, before) = read_document(&target.root)?;
-    let mut local = before.clone();
-    let paths = environment_paths(connection, &target.collection_id)?;
-    let mut stems = BTreeMap::new();
-    for target in targets {
-        if let std::collections::btree_map::Entry::Vacant(entry) =
-            stems.entry(target.scope_id.as_str())
-        {
-            entry.insert(target.environment_key(&paths)?);
-        }
+    let path = if let Some(file) = &target.private_file {
+        private::check_standalone(&target.root, file)?;
+        file.clone()
+    } else if target.collection_id == target.scope_id {
+        LOCAL.into()
+    } else {
+        let paths = environment_paths(connection, &target.collection_id)?;
+        local_path(target.environment_key(&paths)?)
+    };
+    let (bytes, mut before) = read_file(&target.root, &path)?;
+    if bytes.is_none() && target.private_file.is_some() {
+        return Err(input("Private environment no longer exists."));
     }
-    operation(&mut local, &stems)?;
-    local
-        .environments
-        .retain(|stem, entries| !entries.0.is_empty() || before.environments.contains_key(stem));
-    write(&target.root, bytes.as_deref(), &before, &local)?;
-    // Leave the watch stamp stale so the next refresh still notices a
-    // concurrent shared edit or unrelated changes read from local.json.
-    let mut needs_reload = false;
-    for (scope, stem) in std::iter::once((target.collection_id.as_str(), None)).chain(
-        paths
-            .iter()
-            .map(|(scope, path)| (scope.as_str(), Some(environment_stem(path)))),
-    ) {
-        let shared = projection(connection, &target.collection_id, scope)?;
-        let edit = edits
-            .iter()
-            .find_map(|(target, edit)| (target.scope_id == scope).then_some(*edit));
-        let changed = cache_scope(
-            connection,
-            &target.collection_id,
-            scope,
-            &shared.values,
-            &shared.secrets,
-            local.entries(stem),
-            edit,
-        )?;
-        needs_reload |= edit.is_some() && changed;
+    before.remove("$name");
+    let mut entries = before.clone();
+    let shared = projection(connection, &target.collection_id, &target.scope_id)?;
+    operation(&mut entries, &shared.secrets)?;
+    validate_entries(&entries)?;
+    if entries != before {
+        let write = if target.private_file.is_some() {
+            write_file
+        } else {
+            if entries.is_empty() && path != LOCAL {
+                target.read_environment(&environment_paths(connection, &target.collection_id)?)?;
+            }
+            write_override
+        };
+        write(&target.root, &path, bytes.as_deref(), &before, &entries)?;
     }
-    Ok(needs_reload)
+    cache_scope(
+        connection,
+        &target.collection_id,
+        &target.scope_id,
+        &shared.values,
+        &shared.secrets,
+        Some(&entries),
+        edit,
+    )
 }
 
 pub(crate) fn edit(
     connection: &Connection,
     changes: &[(Target, &VariableChange)],
 ) -> Result<bool, StorageError> {
-    let mut by_root: BTreeMap<&Path, Vec<_>> = BTreeMap::new();
+    let mut by_scope: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for (target, change) in changes {
-        by_root
-            .entry(&target.root)
+        by_scope
+            .entry((&target.root, &target.scope_id))
             .or_default()
             .push((target, *change));
     }
-    // A move across roots has two destination files. Apply additions before
+    // A move across scopes has two destination files. Apply additions before
     // removing any sources. A normal editor batch uses one atomic replacement.
-    if by_root.len() > 1 && changes.iter().any(|(_, change)| !change.deletes.is_empty()) {
-        for changes in by_root.values() {
+    if by_scope.len() > 1 && changes.iter().any(|(_, change)| !change.deletes.is_empty()) {
+        for changes in by_scope.values() {
             if changes.iter().any(|(_, change)| !change.upserts.is_empty()) {
                 edit_file(connection, changes, false)?;
             }
         }
     }
     let mut needs_reload = false;
-    for changes in by_root.values() {
+    for changes in by_scope.values() {
         needs_reload |= edit_file(connection, changes, true)?;
     }
     Ok(needs_reload)
@@ -1152,23 +1244,19 @@ fn edit_file(
     changes: &[(&Target, &VariableChange)],
     apply_deletes: bool,
 ) -> Result<bool, StorageError> {
-    let targets = changes.iter().map(|(target, _)| *target);
     update(
         connection,
         changes[0].0,
-        targets,
-        changes,
-        |local, stems| {
-            for (target, change) in changes {
-                let required =
-                    projection(connection, &target.collection_id, &target.scope_id)?.secrets;
+        Some(changes[0].1),
+        |entries, required| {
+            for (_, change) in changes {
                 let baseline: BTreeMap<_, _> = change
                     .baseline
                     .iter()
                     .flatten()
                     .map(|row| (row.key.as_str(), row))
                     .collect();
-                let entries = local.entries_mut(stems[target.scope_id.as_str()]);
+
                 if apply_deletes {
                     for key in &change.deletes {
                         entries.remove(key);
@@ -1214,7 +1302,6 @@ fn edit_file(
                         ),
                     );
                 }
-                validate_entries(entries)?;
             }
             Ok(())
         },
@@ -1225,24 +1312,26 @@ pub(crate) fn set_script_values(
     connection: &Connection,
     writes: &[(Target, &str, &str)],
 ) -> Result<(), StorageError> {
-    let Some((collection, _, _)) = writes.first() else {
-        return Ok(());
-    };
-    let targets = writes.iter().map(|(target, _, _)| target);
-    update(connection, collection, targets, &[], |local, stems| {
-        for (target, key, value) in writes {
-            let required = projection(connection, &target.collection_id, &target.scope_id)?.secrets;
-            let entries = local.entries_mut(stems[target.scope_id.as_str()]);
-            let sensitive =
-                required.contains(*key) || entries.get(*key).is_some_and(|prior| prior.fields().2);
-            entries.insert(
-                (*key).into(),
-                LocalValue::new((*value).into(), true, sensitive),
-            );
-            validate_entries(entries)?;
-        }
-        Ok(())
-    })?;
+    let mut groups = BTreeMap::new();
+    for (target, key, value) in writes {
+        groups
+            .entry((&target.root, &target.scope_id))
+            .or_insert_with(Vec::new)
+            .push((target, *key, *value));
+    }
+    for writes in groups.into_values() {
+        update(connection, writes[0].0, None, |entries, required| {
+            for (_, key, value) in &writes {
+                let sensitive = required.contains(*key)
+                    || entries.get(*key).is_some_and(|prior| prior.fields().2);
+                entries.insert(
+                    (*key).into(),
+                    LocalValue::new((*value).into(), true, sensitive),
+                );
+            }
+            Ok(())
+        })?;
+    }
     Ok(())
 }
 
@@ -1253,7 +1342,8 @@ pub(crate) fn stage_environment_copy(
 ) -> Result<(), StorageError> {
     let paths = environment_paths(connection, &source.collection_id)?;
     let stem = source.environment_key(&paths)?;
-    let local = read(&source.root)?;
+    let (_, mut local) = read_file(&source.root, &local_path(stem))?;
+    local.remove("$name");
     let shared = projection(connection, &source.collection_id, &source.scope_id)?;
     cache_scope(
         connection,
@@ -1261,7 +1351,7 @@ pub(crate) fn stage_environment_copy(
         destination,
         &shared.values,
         &shared.secrets,
-        local.entries(stem),
+        Some(&local),
         None,
     )?;
     Ok(())
@@ -1378,18 +1468,18 @@ pub(super) fn share_source(
         };
         let selected = approved
             .and_then(|approved| approved.get(scopes.len()))
-            .filter(|scope| scope.environment_id.as_deref() == id)
-            .map(|scope| &scope.secret_keys);
+            .filter(|scope| scope.environment_id.as_deref() == id);
+        let mut local_by_default = BTreeSet::new();
         for (key, value) in source_values(connection, source, id)? {
             let (value, enabled, sensitive) = value.fields();
-            if sensitive
-                || credentials.contains(&key)
-                || format::sensitive_key(&key)
-                || (enabled && selected.is_some_and(|keys| keys.contains(&key)))
-            {
-                secrets.insert(key);
-            } else if enabled {
+            let private = sensitive || credentials.contains(&key) || format::sensitive_key(&key);
+            if private && enabled {
+                local_by_default.insert(key.clone());
+            }
+            if enabled && selected.map_or(!private, |scope| scope.shared_keys.contains(&key)) {
                 values.insert(key, value.into());
+            } else if enabled || private {
+                secrets.insert(key);
             }
         }
         scopes.push(RepositoryPublishScope {
@@ -1397,6 +1487,7 @@ pub(super) fn share_source(
             name: name.clone(),
             shared_keys: values.keys().cloned().collect(),
             secret_keys: secrets.clone(),
+            local_by_default,
         });
         match &file.entity {
             Entity::Manifest(manifest) => format::validate_manifest(manifest)?,
@@ -1454,7 +1545,7 @@ pub(super) fn publish_local(
             environment.map(|environment| environment.id),
         )? {
             let (current, enabled, sensitive) = value.fields();
-            if !enabled || sensitive || values.get(&key).is_none_or(|shared| shared != current) {
+            if !enabled || values.get(&key).is_none_or(|shared| shared != current) {
                 let required = secrets.contains(&key);
                 entries.insert(
                     key,
@@ -1501,7 +1592,7 @@ mod tests {
         let result = (|| {
             assert!(git(&root, &["init", "--quiet"]).unwrap().status.success());
             ensure_ignore(&root)?;
-            let local_path = root.join(".conductor/local.json");
+            let local_path = root.join(".conductor").join(LOCAL);
             let ignore_path = root.join(".conductor/.gitignore");
             let before = br#"{"collection":{"token":"fixture-token"}}"#;
             format::replace(&root, LOCAL, None, Some(before))?;
@@ -1511,10 +1602,11 @@ mod tests {
             )
             .unwrap();
             assert!(status.status.success());
-            assert!(String::from_utf8_lossy(&status.stdout).contains("!! .conductor/local.json"));
+            assert!(String::from_utf8_lossy(&status.stdout)
+                .contains("!! .conductor/variables/collection/collection.local.json"));
 
             let mut rules = fs::read(&ignore_path).unwrap();
-            rules.extend_from_slice(b"!/local.json\n");
+            rules.extend_from_slice(b"!*.local.json\n");
             fs::write(&ignore_path, rules).unwrap();
             let error = format::replace(&root, LOCAL, Some(before), Some(b"{}")).unwrap_err();
             assert!(error.to_string().contains("ignored by Git and untracked"));

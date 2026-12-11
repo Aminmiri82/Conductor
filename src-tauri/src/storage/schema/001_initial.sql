@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS environments (
     name TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    private_file TEXT,
     archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
     FOREIGN KEY (collection_id) REFERENCES collections(id) ON DELETE CASCADE
 );

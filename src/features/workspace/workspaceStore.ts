@@ -73,6 +73,7 @@ type WorkspaceState = {
     create: boolean,
     source: string | null,
     preview?: RepositoryPublishScope[],
+    linkExisting?: boolean,
   ) => Promise<boolean>;
   relinkRepository: (collectionId: string, root: string) => Promise<void>;
   loadEnvironments: () => Promise<void>;
@@ -182,9 +183,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     await repositoryRefreshInFlight;
   },
 
-  openRepository: async (root, create, source, preview) => {
+  openRepository: async (root, create, source, preview, linkExisting) => {
     const { openRepository } = await import("./repositoryOpen");
-    return openRepository(root, create, source, preview);
+    return openRepository(root, create, source, preview, linkExisting);
   },
 
   relinkRepository: async (collectionId, root) => {

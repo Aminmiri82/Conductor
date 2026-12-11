@@ -93,6 +93,7 @@ type ListDrawerItem = {
   name: string;
   // A dot before the name, e.g. the collection open in the sidebar.
   markTitle?: string;
+  badge?: ReactNode;
   aside?: ReactNode;
 };
 
@@ -216,6 +217,7 @@ export function ListDrawer({
           >
             {mark}
             <span className="min-w-0 flex-1 truncate">{item.name}</span>
+            {item.badge}
             {item.aside !== undefined ? (
               <span className="app-mono text-[11px] opacity-70">
                 {item.aside}

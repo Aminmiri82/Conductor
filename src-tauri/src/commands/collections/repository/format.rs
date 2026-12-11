@@ -127,9 +127,9 @@ pub(super) fn at_path(path: &str, error: StorageError) -> StorageError {
 }
 
 pub(super) fn decode_local_json<'de, T: Deserialize<'de>>(
+    path: &str,
     bytes: &'de [u8],
 ) -> Result<T, StorageError> {
-    let path = ".conductor/local.json";
     match decode_json(bytes) {
         Ok(document) if bytes.trim_ascii_start().starts_with(b"{") => Ok(document),
         Ok(_) => Err(invalid(format!("{path}: expected a JSON object."))),
@@ -188,13 +188,9 @@ pub(super) struct Manifest {
     pub(super) auth: Option<AuthConfig>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) folders: Vec<Folder>,
-    #[serde(
-        default,
-        deserialize_with = "unique_keys",
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
+    #[serde(skip)]
     pub(super) values: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[serde(skip)]
     pub(super) secrets: BTreeSet<String>,
 }
 
@@ -272,19 +268,73 @@ pub(super) struct Request {
     pub(super) test_script: Option<Value>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug)]
 pub(super) struct Environment {
     pub(super) id: String,
     pub(super) name: String,
-    #[serde(
-        default,
-        deserialize_with = "unique_keys",
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
     pub(super) values: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) secrets: BTreeSet<String>,
+}
+
+pub(super) fn shared_map<'a>(
+    values: &'a BTreeMap<String, String>,
+    secrets: &'a BTreeSet<String>,
+) -> BTreeMap<&'a str, Option<&'a str>> {
+    values
+        .iter()
+        .map(|(key, value)| (key.as_str(), Some(value.as_str())))
+        .chain(secrets.iter().map(|key| (key.as_str(), None)))
+        .collect()
+}
+
+impl Serialize for Environment {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = shared_map(&self.values, &self.secrets);
+        map.insert("$id", Some(&self.id));
+        map.insert("$name", Some(&self.name));
+        map.serialize(serializer)
+    }
+}
+
+#[derive(Deserialize)]
+struct Variables(#[serde(deserialize_with = "unique_keys")] BTreeMap<String, Option<String>>);
+
+pub(super) fn parse_variables(
+    bytes: &[u8],
+    identity: Option<(&str, Option<&str>)>,
+) -> Result<Environment, StorageError> {
+    let Variables(mut map) = decode_json(bytes)?;
+    let mut metadata = |key: &str| match map.remove(key) {
+        Some(Some(value)) => Ok(Some(value)),
+        Some(None) => Err(invalid(format!("{key} cannot be null"))),
+        None => Ok(None),
+    };
+    let (id, name) = if let Some((stem, previous)) = identity {
+        let id = metadata("$id")?
+            .or_else(|| previous.map(str::to_owned))
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let name = metadata("$name")?.unwrap_or_else(|| stem.into());
+        validate_identity(&id, &name)?;
+        (id, name)
+    } else {
+        (String::new(), String::new())
+    };
+    let mut values = BTreeMap::new();
+    let mut secrets = BTreeSet::new();
+    for (key, value) in map {
+        if let Some(value) = value {
+            values.insert(key, value);
+        } else {
+            secrets.insert(key);
+        }
+    }
+    validate_shared(&values, &secrets)?;
+    Ok(Environment {
+        id,
+        name,
+        values,
+        secrets,
+    })
 }
 
 // Repository input is strict while the IPC and previously stored editor data
@@ -570,12 +620,6 @@ pub(super) fn parse_request(bytes: &[u8]) -> Result<Request, StorageError> {
     Ok(request)
 }
 
-pub(super) fn parse_environment(bytes: &[u8]) -> Result<Environment, StorageError> {
-    let environment = decode_json(bytes)?;
-    validate_environment(&environment)?;
-    Ok(environment)
-}
-
 pub(super) fn validate_manifest(manifest: &Manifest) -> Result<(), StorageError> {
     if manifest.conductor_format != READABLE_FORMAT {
         return Err(invalid(format!(
@@ -688,7 +732,10 @@ fn validate_shared(
 }
 
 pub(super) fn valid_variable_key(key: &str) -> bool {
-    !key.is_empty() && key == key.trim() && !key.chars().any(char::is_control)
+    !matches!(key, "$id" | "$name")
+        && !key.is_empty()
+        && key == key.trim()
+        && !key.chars().any(char::is_control)
 }
 
 fn validate_identity(id: &str, name: &str) -> Result<(), StorageError> {
@@ -1013,7 +1060,7 @@ pub(super) fn replace(
         return Err(invalid(format!("{relative} is larger than 16 MiB")));
     }
 
-    let local = relative == super::values::LOCAL;
+    let local = private_filename(relative);
     let prefix = if local { ".local.json-" } else { ".conductor-" };
     let temporary_name = format!("{prefix}{}.tmp", Uuid::new_v4());
     let parent = path.parent().expect("repository files have a parent");
@@ -1129,12 +1176,26 @@ pub(super) fn sync_directories<'a>(
     Ok(())
 }
 
+pub(super) fn private_filename(path: &str) -> bool {
+    path == super::values::LOCAL
+        || path
+            .strip_prefix("variables/environments/")
+            .and_then(|name| name.strip_suffix(".local.json"))
+            .is_some_and(portable_stem)
+}
+
 fn file_path(root: &Path, relative: &str, create: bool) -> Result<Option<PathBuf>, StorageError> {
-    if matches!(
-        relative,
-        "collection.json" | super::values::LOCAL | super::values::IGNORE
-    ) {
+    if matches!(relative, "collection.json" | super::values::IGNORE) {
         return Ok(real_directory(root.join(".conductor"), false)?.map(|path| path.join(relative)));
+    }
+    if let Some((dir, name)) = relative.rsplit_once('/') {
+        if matches!(relative, super::values::LOCAL | super::values::COLLECTION)
+            || (dir == "variables/environments"
+                && (private_filename(relative)
+                    || name.strip_suffix(".json").is_some_and(portable_stem)))
+        {
+            return Ok(directory(root, dir, create)?.map(|path| path.join(name)));
+        }
     }
     let (subdir, remainder) = relative
         .split_once('/')
@@ -1200,13 +1261,23 @@ fn reserved_device_name(name: &str) -> bool {
 }
 
 fn directory(root: &Path, subdir: &str, create: bool) -> Result<Option<PathBuf>, StorageError> {
-    if !matches!(subdir, "requests" | "environments") {
+    if !matches!(
+        subdir,
+        "requests" | "variables/collection" | "variables/environments"
+    ) {
         return Err(invalid("invalid repository subdirectory"));
     }
     let Some(root) = real_directory(root.join(".conductor"), false)? else {
         return Ok(None);
     };
-    real_directory(root.join(subdir), create)
+    let mut directory = root;
+    for component in subdir.split('/') {
+        let Some(child) = real_directory(directory.join(component), create)? else {
+            return Ok(None);
+        };
+        directory = child;
+    }
+    Ok(Some(directory))
 }
 
 pub(super) fn real_directory(path: PathBuf, create: bool) -> Result<Option<PathBuf>, StorageError> {
@@ -1309,15 +1380,18 @@ mod tests {
     #[test]
     fn environment_values_and_secret_keys_are_sorted_for_stable_diffs() {
         let input = format!(
-            r#"{{"name":"Development","id":"{REQUEST_ID}","values":{{"z":"last","a":"first"}},"secrets":["y-secret","b-secret"]}}"#
+            r#"{{"$name":"Development","$id":"{REQUEST_ID}","z":"last","a":"first","y-secret":null,"b-secret":null}}"#
         );
-        let environment = parse_environment(input.as_bytes()).unwrap();
+        let environment = parse_variables(input.as_bytes(), Some(("dev", None))).unwrap();
         let bytes = encode(&environment).unwrap();
         let json = std::str::from_utf8(&bytes).unwrap();
 
         assert!(json.find("\"a\"").unwrap() < json.find("\"z\"").unwrap());
         assert!(json.find("b-secret").unwrap() < json.find("y-secret").unwrap());
-        assert_eq!(encode(&parse_environment(&bytes).unwrap()).unwrap(), bytes);
+        assert_eq!(
+            encode(&parse_variables(&bytes, Some(("dev", None))).unwrap()).unwrap(),
+            bytes
+        );
     }
 
     #[test]

@@ -8,11 +8,13 @@ const utf8 = new TextDecoder();
 // `pnpm bindings` rather than calling `invoke` directly.
 export const api = {
   listCollections: commands.listCollections,
+  unlinkRepository: commands.unlinkRepository,
+  privateEnvironment: commands.privateEnvironment,
   listEnvironments: commands.listEnvironments,
   createEnvironment: (collectionId: string, name: string) =>
     commands.createEnvironment({ collectionId, name }),
-  duplicateEnvironment: (environmentId: string) =>
-    commands.duplicateEnvironment({ environmentId }),
+  duplicateEnvironment: (environmentId: string, name: string | null = null) =>
+    commands.duplicateEnvironment({ environmentId, name }),
   renameEnvironment: (environmentId: string, name: string) =>
     commands.renameEnvironment({ environmentId, name }),
   deleteEnvironment: commands.deleteEnvironment,

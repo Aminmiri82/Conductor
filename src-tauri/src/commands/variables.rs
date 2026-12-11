@@ -11,8 +11,8 @@ use super::{
     error::CommandError,
     models::{
         CreateEnvironmentInput, DuplicateEnvironmentInput, EnvironmentSummary,
-        RenameEnvironmentInput, RequestDetail, SharePreview, SharedVariableChange, VariableChange,
-        VariableEntry, VariableTarget,
+        PrivateEnvironmentAction, RenameEnvironmentInput, RequestDetail, SharePreview,
+        SharedVariableChange, VariableChange, VariableEntry, VariableTarget,
     },
     postman::{flag, flag_or_false, lenient_list, stringified, text},
 };
@@ -95,17 +95,42 @@ pub(crate) fn read_environments(
     connection: &Connection,
 ) -> Result<Vec<EnvironmentSummary>, StorageError> {
     let mut statement = connection.prepare(
-        "SELECT id, collection_id, name FROM environments WHERE archived = 0 ORDER BY name",
+        "SELECT e.id, e.collection_id, e.name, e.private_file, f.path FROM environments e
+         LEFT JOIN repository_files f ON f.collection_id=e.collection_id AND f.kind='environment' AND f.entity_id=e.id
+         WHERE e.archived = 0 ORDER BY e.name",
     )?;
     let rows = statement.query_map([], |row| {
         Ok(EnvironmentSummary {
             id: row.get(0)?,
             collection_id: row.get(1)?,
             name: row.get(2)?,
+            private_file: row.get(3)?,
+            shared_file: row.get(4)?,
         })
     })?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(StorageError::from)
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn private_environment(
+    action: PrivateEnvironmentAction,
+    state: State<'_, AppState>,
+) -> Result<String, CommandError> {
+    Ok(state
+        .database
+        .with_connection(|connection| values::private::apply(connection, action))?)
+}
+
+fn private_name(connection: &Connection, id: &str) -> Result<Option<String>, StorageError> {
+    Ok(connection
+        .query_row(
+            "SELECT name FROM environments WHERE id=? AND private_file IS NOT NULL",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 #[tauri::command(async)]
@@ -159,9 +184,24 @@ pub fn duplicate_environment(
     Ok(state.database.with_connection(|connection| {
         let collection_id = environment_owner(connection, &input.environment_id)?
             .ok_or_else(environment_not_found)?;
+        if let Some(name) = private_name(connection, &input.environment_id)? {
+            return values::private::apply(
+                connection,
+                PrivateEnvironmentAction::Copy {
+                    environment_id: input.environment_id,
+                    name: format!("{name} copy"),
+                },
+            );
+        }
         let environment_id = repository::new_entity_id(connection, &collection_id)?;
         repository::mutate(connection, &collection_id, |connection| {
-            copy_environment(connection, &input.environment_id, &environment_id, &now)
+            copy_environment(
+                connection,
+                &input.environment_id,
+                &environment_id,
+                input.name.as_deref(),
+                &now,
+            )
         })?;
         Ok(environment_id)
     })?)
@@ -171,14 +211,21 @@ fn copy_environment(
     connection: &mut Connection,
     source_id: &str,
     new_id: &str,
+    name: Option<&str>,
     now: &str,
 ) -> Result<(), StorageError> {
     let tx = connection.savepoint()?;
     let copied = tx.execute(
         "INSERT INTO environments (id, collection_id, name, created_at, updated_at)
-         SELECT ?, collection_id, name || ' copy', ?, ?
+         SELECT ?, collection_id, COALESCE(?, name || ' copy'), ?, ?
          FROM environments WHERE id = ?",
-        params![new_id, now, now, source_id],
+        params![
+            new_id,
+            name.map(clean_environment_name),
+            now,
+            now,
+            source_id
+        ],
     )?;
     if copied == 0 {
         return Err(environment_not_found());
@@ -213,6 +260,16 @@ pub fn rename_environment(
     Ok(state.database.with_connection(|connection| {
         let collection_id = environment_owner(connection, &input.environment_id)?
             .ok_or_else(environment_not_found)?;
+        if private_name(connection, &input.environment_id)?.is_some() {
+            return values::private::apply(
+                connection,
+                PrivateEnvironmentAction::Rename {
+                    environment_id: input.environment_id,
+                    name,
+                },
+            )
+            .map(drop);
+        }
         repository::mutate(connection, &collection_id, |connection| {
             connection.execute(
                 "UPDATE environments SET name = ?, updated_at = ? WHERE id = ?",
@@ -230,6 +287,13 @@ pub fn delete_environment(
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
     Ok(state.database.with_connection(|connection| {
+        if private_name(connection, &environment_id)?.is_some() {
+            return values::private::apply(
+                connection,
+                PrivateEnvironmentAction::Delete { environment_id },
+            )
+            .map(drop);
+        }
         let Some(collection_id) = environment_owner(connection, &environment_id)? else {
             return Ok(());
         };
@@ -410,7 +474,7 @@ pub fn save_shared_variable(
     })?)
 }
 
-/// Linked edits replace one local.json per repository. Other scopes use the
+/// Linked edits replace one .local.json file per scope. Other scopes use the
 /// SQLite transaction.
 #[tauri::command(async)]
 #[specta::specta]
@@ -1130,11 +1194,8 @@ mod tests {
             collection_id: link.collection_id,
             ..RequestDetail::default()
         };
-        let manifest_path = root.join(".conductor/collection.json");
-        let mut manifest: serde_json::Value =
-            serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
-        manifest["values"] = serde_json::json!({"host":"shared"});
-        manifest["secrets"] = serde_json::json!(["token"]);
+        let manifest_path = root.join(".conductor/variables/collection/collection.json");
+        let manifest = serde_json::json!({"host":"shared","token":null});
         let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
         fs::write(&manifest_path, &manifest_bytes).unwrap();
         fixtures::variable(&connection, &VariableTarget::Global, "token", "wrong-token");
@@ -1165,9 +1226,11 @@ mod tests {
         )
         .unwrap());
         assert_eq!(fs::read(&manifest_path).unwrap(), manifest_bytes);
-        assert!(fs::read_to_string(root.join(".conductor/local.json"))
-            .unwrap()
-            .contains("private-token"));
+        assert!(fs::read_to_string(
+            root.join(".conductor/variables/collection/collection.local.json")
+        )
+        .unwrap()
+        .contains("private-token"));
         let context = load_variable_context(&connection, &request, None).unwrap();
         assert_eq!(context.get("host").as_deref(), Some("private"));
         assert_eq!(context.get("token").as_deref(), Some("private-token"));
@@ -1185,8 +1248,8 @@ mod tests {
         );
 
         fs::write(
-            root.join(".conductor/local.json"),
-            br#"{"collection":{"host":"editor","token":"editor-token"}}"#,
+            root.join(".conductor/variables/collection/collection.local.json"),
+            br#"{"host":"editor","token":"editor-token"}"#,
         )
         .unwrap();
         repository::refresh_all(&mut connection).unwrap();
@@ -1232,7 +1295,7 @@ mod tests {
             )
         })
         .unwrap();
-        let environment_path = fs::read_dir(root.join(".conductor/environments"))
+        let environment_path = fs::read_dir(root.join(".conductor/variables/environments"))
             .unwrap()
             .next()
             .unwrap()
@@ -1240,7 +1303,7 @@ mod tests {
             .path();
         let mut environment: serde_json::Value =
             serde_json::from_slice(&fs::read(&environment_path).unwrap()).unwrap();
-        environment["values"] = serde_json::json!({"token": "shared"});
+        environment["token"] = "shared".into();
         let shared = serde_json::to_vec(&environment).unwrap();
         fs::write(&environment_path, &shared).unwrap();
         let refresh = repository::refresh_all(&mut connection).unwrap();
@@ -1272,20 +1335,27 @@ mod tests {
 
         fs::remove_file(&environment_path).unwrap();
         let refresh = repository::refresh_all(&mut connection).unwrap();
+        assert!(refresh.changed_environment_ids.contains(&environment_id));
+        assert_eq!(refresh.changed_environment_ids.len(), 2);
+        let private = read_environments(&connection).unwrap();
+        assert_eq!(private.len(), 1);
+        assert!(private[0].private_file.is_some());
         assert_eq!(
-            refresh.changed_environment_ids,
-            std::slice::from_ref(&environment_id)
+            listed(
+                &connection,
+                &VariableTarget::Environment {
+                    environment_id: private[0].id.clone()
+                }
+            ),
+            [pair("token", "private")]
         );
-        assert!(read_environments(&connection).unwrap().is_empty());
         assert!(listed(&connection, &target).is_empty());
         assert!(load_variable_context(&connection, &request, Some(&environment_id)).is_err());
 
         fs::write(&environment_path, &shared).unwrap();
         let refresh = repository::refresh_all(&mut connection).unwrap();
-        assert_eq!(
-            refresh.changed_environment_ids,
-            std::slice::from_ref(&environment_id)
-        );
+        assert!(refresh.changed_environment_ids.contains(&environment_id));
+        assert_eq!(refresh.changed_environment_ids.len(), 2);
         fs::remove_dir_all(&root).unwrap();
 
         assert_eq!(
@@ -1333,10 +1403,9 @@ mod tests {
         let mut connection = crate::storage::test_connection();
         let link = repository::connect(&mut connection, &root, true, None).unwrap();
         let collection = link.collection_id;
-        let local_path = root.join(".conductor/local.json");
-        let orphan = r#""development-copy" : { "TOKEN" : "fixture-orphan" }"#;
-        fs::write(&local_path, format!(r#"{{"environments":{{{orphan}}}}}"#)).unwrap();
-
+        let local_path = root.join(".conductor/variables/environments/development-copy.local.json");
+        let orphan = r#"{"TOKEN":"fixture-orphan"}"#;
+        fs::write(&local_path, orphan).unwrap();
         let imported =
             parse_imported_environment("TOKEN=fixture-token", Some("development.env")).unwrap();
         let original_id = repository::new_entity_id(&connection, &collection).unwrap();
@@ -1346,22 +1415,25 @@ mod tests {
         .unwrap();
         let copy_id = repository::new_entity_id(&connection, &collection).unwrap();
         repository::mutate(&mut connection, &collection, |connection| {
-            copy_environment(connection, &original_id, &copy_id, "now")
+            copy_environment(connection, &original_id, &copy_id, None, "now")
         })
         .unwrap();
         repository::refresh_all(&mut connection).unwrap();
 
         let bytes = fs::read_to_string(&local_path).unwrap();
         assert!(bytes.contains(orphan));
-        let local: serde_json::Value = serde_json::from_str(&bytes).unwrap();
         for (stem, environment_id) in [
             ("development", original_id),
             ("development-copy-2", copy_id),
         ] {
-            let path = root.join(format!(".conductor/environments/{stem}.json"));
+            let path = root.join(format!(".conductor/variables/environments/{stem}.json"));
             let shared = fs::read_to_string(&path).unwrap();
             assert!(!shared.contains("fixture-token"));
-            assert!(local["environments"][stem].get("TOKEN").is_some());
+            let local: serde_json::Value = serde_json::from_slice(
+                &fs::read(path.with_file_name(format!("{stem}.local.json"))).unwrap(),
+            )
+            .unwrap();
+            assert!(local.get("TOKEN").is_some());
             let target = VariableTarget::Environment { environment_id };
             assert_eq!(
                 listed(&connection, &target),
@@ -1394,7 +1466,7 @@ mod tests {
         };
         fixtures::variable(&connection, &original_target, "host", "staging");
 
-        copy_environment(&mut connection, &original, "copy", "now").unwrap();
+        copy_environment(&mut connection, &original, "copy", None, "now").unwrap();
         fixtures::variable(&connection, &original_target, "host", "changed later");
 
         let (owner, name): (String, String) = connection

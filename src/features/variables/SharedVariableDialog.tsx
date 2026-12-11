@@ -145,6 +145,12 @@ export function SharedVariableDialog({
                     {preview.destination}
                   </code>
                 </div>
+                {preview.previous !== null && (
+                  <p>This replaces the existing shared default.</p>
+                )}
+                {!preview.enabled && (
+                  <p>Sharing enables this value for everyone.</p>
+                )}
                 <div className="space-y-1">
                   <p className="text-muted-foreground">Value to share</p>
                   <pre className="max-h-32 overflow-auto rounded-md border bg-muted/40 p-2 whitespace-pre-wrap select-text">

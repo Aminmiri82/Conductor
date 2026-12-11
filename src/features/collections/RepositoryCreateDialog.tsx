@@ -21,16 +21,21 @@ import { api } from "@/lib/tauri";
 
 export default function RepositoryCreateDialog({
   root,
+  initial,
   onClose,
 }: {
   root: string;
+  initial?: { id: string; preview: RepositoryPublishScope[] };
   onClose: () => void;
 }) {
   const collections = useWorkspaceStore((state) => state.collections);
   const openRepository = useWorkspaceStore((state) => state.openRepository);
-  const [source, setSource] = useState("empty");
+  const [source, setSource] = useState(initial?.id ?? "empty");
+  const [link, setLink] = useState(Boolean(initial));
   const [operation, setOperation] = useState<"preview" | "create">();
-  const [preview, setPreview] = useState<RepositoryPublishScope[]>();
+  const [preview, setPreview] = useState<RepositoryPublishScope[] | undefined>(
+    initial?.preview,
+  );
   const busy = operation !== undefined;
   const [error, setError] = useState<string>();
 
@@ -58,9 +63,13 @@ export default function RepositoryCreateDialog({
       );
       return {
         ...scope,
-        sharedKeys: scope.sharedKeys.filter((key) => !local.has(key)),
+        sharedKeys: [...scope.sharedKeys, ...scope.localByDefault].filter(
+          (key) => !local.has(key),
+        ),
         secretKeys: [
-          ...scope.secretKeys,
+          ...scope.secretKeys.filter(
+            (key) => !scope.localByDefault.includes(key) || local.has(key),
+          ),
           ...scope.sharedKeys.filter((key) => local.has(key)),
         ],
       };
@@ -74,6 +83,7 @@ export default function RepositoryCreateDialog({
           true,
           source === "empty" ? null : source,
           approved,
+          source !== "empty" && link,
         )
       ) {
         onClose();
@@ -138,18 +148,39 @@ export default function RepositoryCreateDialog({
                       value={collection.id}
                       className="wrap-anywhere"
                     >
-                      Copy {collection.name}
+                      {collection.name}
                     </SelectItem>
                   ))}
               </SelectContent>
             </Select>
             {source !== "empty" && (
-              <p className="text-xs text-[var(--app-dim)]">
-                Your original collection stays unchanged. Conductor replaces
-                inline credentials with variables and keeps secret values in the
-                ignored
-                <code> local.json</code> file.
-              </p>
+              <>
+                <div className="flex flex-wrap gap-4 text-xs">
+                  {[true, false].map((existing) => (
+                    <label
+                      key={String(existing)}
+                      className="flex cursor-pointer items-center gap-2"
+                    >
+                      <input
+                        type="radio"
+                        name="linkMode"
+                        className="accent-[var(--app-accent)]"
+                        disabled={busy}
+                        checked={link === existing}
+                        onChange={() => setLink(existing)}
+                      />
+                      {existing ? "Link this collection" : "Link a copy"}
+                    </label>
+                  ))}
+                </div>
+                <p className="text-xs text-[var(--app-dim)]">
+                  {link
+                    ? "Future edits to this collection will update repository files."
+                    : "Your original collection stays unchanged."}{" "}
+                  Inline credentials become variables in ignored{" "}
+                  <code>*.local.json</code> files.
+                </p>
+              </>
             )}
             {operation === "preview" && (
               <p role="status" className="text-xs text-[var(--app-dim)]">
@@ -209,7 +240,9 @@ export default function RepositoryCreateDialog({
                 ? "Creating…"
                 : source === "empty"
                   ? "Create collection"
-                  : "Create copy"}
+                  : link
+                    ? "Link collection"
+                    : "Create copy"}
             </Button>
           </DialogFooter>
         </form>
@@ -234,7 +267,7 @@ function ScopeReview({
       {!scope.sharedKeys.length && !scope.secretKeys.length && (
         <p className="text-[var(--app-dim)]">No variables</p>
       )}
-      {scope.sharedKeys.map((key) => (
+      {[...scope.sharedKeys, ...scope.localByDefault].map((key) => (
         <label
           key={key}
           className="flex min-h-6 cursor-pointer items-center gap-2"
@@ -243,6 +276,7 @@ function ScopeReview({
           <input
             type="checkbox"
             className="peer accent-[var(--app-accent)]"
+            defaultChecked={scope.localByDefault.includes(key)}
             name={name}
             value={key}
             disabled={disabled}
@@ -252,13 +286,15 @@ function ScopeReview({
           </span>
         </label>
       ))}
-      {scope.secretKeys.map((key) => (
-        <div key={key} className="flex min-h-6 items-center gap-2">
-          <code className="min-w-0 flex-1">{key}</code>
-          <LockKeyhole className="size-3 text-[var(--app-dim)]" />
-          <span className="text-[var(--app-dim)]">Required secret</span>
-        </div>
-      ))}
+      {scope.secretKeys
+        .filter((key) => !scope.localByDefault.includes(key))
+        .map((key) => (
+          <div key={key} className="flex min-h-6 items-center gap-2">
+            <code className="min-w-0 flex-1">{key}</code>
+            <LockKeyhole className="size-3 text-[var(--app-dim)]" />
+            <span className="text-[var(--app-dim)]">Required secret</span>
+          </div>
+        ))}
     </section>
   );
 }

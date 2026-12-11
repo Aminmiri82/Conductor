@@ -1,3 +1,7 @@
+import { open } from "@tauri-apps/plugin-dialog";
+import type { RepositoryPublishScope } from "@/bindings";
+import RepositoryCreateDialog from "@/features/collections/RepositoryCreateDialog";
+import { mayDiscardDrafts } from "@/features/workspace/discardDrafts";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
@@ -7,6 +11,14 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -22,7 +34,11 @@ import type {
   CollectionSummary,
   MethodCount,
 } from "@/features/types";
-import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
+import {
+  showCollection,
+  waitForRepositoryRefresh,
+  useWorkspaceStore,
+} from "@/features/workspace/workspaceStore";
 import { api } from "@/lib/tauri";
 import {
   drawerAction,
@@ -371,12 +387,60 @@ function CollectionDetail({
     return () => {
       current = false;
     };
-  }, [collection.id, setError]);
+  }, [collection.id, collection.repository, setError]);
 
   const requestCount =
     profile?.methods.reduce((sum, entry) => sum + entry.count, 0) ?? 0;
   const environmentCount = profile?.environments.length;
   const repository = collection.repository;
+  const [setup, setSetup] = useState<{
+    root: string;
+    preview: RepositoryPublishScope[];
+  }>();
+  const [working, setWorking] = useState(false);
+  const [unlinkRoot, setUnlinkRoot] = useState<string>();
+  const [linkMessage, setLinkMessage] = useState<string>();
+  async function changeLink(deleteFromRoot: string | null = null) {
+    setLinkMessage(undefined);
+    setWorking(true);
+    try {
+      if (!repository) {
+        const root = await open({
+          directory: true,
+          multiple: false,
+          title: "Link collection to repository",
+        });
+        if (!root) return;
+        if (await api.inspectRepository(root))
+          throw new Error(
+            "This folder already contains a collection. Open it from the sidebar or choose another folder.",
+          );
+        setSetup({
+          root,
+          preview: await api.previewRepositoryPublish(collection.id),
+        });
+        return;
+      }
+      const get = useWorkspaceStore.getState;
+      const active = get().activeCollectionId === collection.id;
+      const approved = active ? await mayDiscardDrafts(get) : () => true;
+      if (!approved) return;
+      await waitForRepositoryRefresh();
+      const [result, warning] = await api.unlinkRepository(
+        collection.id,
+        deleteFromRoot,
+      );
+      setUnlinkRoot(undefined);
+      if (warning) setLinkMessage(warning);
+      if (active) await showCollection(result, approved);
+      else useWorkspaceStore.setState({ collections: result.collections });
+      await get().loadEnvironments();
+    } catch (error) {
+      setLinkMessage(String(error));
+    } finally {
+      setWorking(false);
+    }
+  }
 
   const variableCount = profile
     ? profile.collectionVariableCount +
@@ -487,14 +551,50 @@ function CollectionDetail({
         )}
       </div>
 
-      {collection.repository ? (
-        <p
-          className="mb-3 truncate text-xs text-[var(--app-dim)]"
-          title={collection.repository.root}
+      <div className="mb-3 flex min-w-0 items-center gap-3 text-xs text-[var(--app-dim)]">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={working}
+          onClick={() => {
+            if (repository) {
+              setLinkMessage(undefined);
+              setUnlinkRoot(repository.root);
+            } else void changeLink();
+          }}
         >
-          Repository at {collection.repository.root}
+          {repository ? "Unlink from repository…" : "Link to repository…"}
+        </Button>
+        {repository && (
+          <span className="truncate" title={repository.root}>
+            {repository.root}
+          </span>
+        )}
+      </div>
+      {unlinkRoot ? (
+        <UnlinkDialog
+          name={collection.name}
+          root={unlinkRoot}
+          working={working}
+          error={linkMessage}
+          onClose={() => {
+            setUnlinkRoot(undefined);
+            setLinkMessage(undefined);
+          }}
+          onUnlink={(remove) => void changeLink(remove ? unlinkRoot : null)}
+        />
+      ) : linkMessage ? (
+        <p role="alert" className="mb-3 text-xs text-destructive wrap-anywhere">
+          {linkMessage}
         </p>
       ) : null}
+      {setup && (
+        <RepositoryCreateDialog
+          root={setup.root}
+          initial={{ id: collection.id, preview: setup.preview }}
+          onClose={() => setSetup(undefined)}
+        />
+      )}
 
       {confirmingDelete ? (
         <div
@@ -514,7 +614,7 @@ function CollectionDetail({
           </div>
           <div className="mt-0.5 text-[var(--app-dim)]">
             {repository ? (
-              "The repository files, including .conductor/local.json and its local values, stay in the repository folder. Unsaved request drafts are discarded."
+              "The repository files, including private variable files, stay in the repository folder. Unsaved request drafts are discarded."
             ) : (
               <>
                 {stats
@@ -765,4 +865,96 @@ function formatDate(iso: string): string | null {
 
 function plural(count: number, noun: string) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function UnlinkDialog({
+  name,
+  root,
+  working,
+  error,
+  onClose,
+  onUnlink,
+}: {
+  name: string;
+  root: string;
+  working: boolean;
+  error?: string;
+  onClose: () => void;
+  onUnlink: (remove: boolean) => void;
+}) {
+  const [remove, setRemove] = useState(false);
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !working) onClose();
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-md"
+      >
+        <DialogHeader>
+          <DialogTitle>Unlink “{name}”?</DialogTitle>
+          <DialogDescription>
+            Conductor will keep your requests and current values in a local
+            collection. Local exports can include private values.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2 rounded-md border p-3 text-xs">
+          <label className="flex cursor-pointer items-center gap-2 font-medium">
+            <input
+              type="checkbox"
+              className="accent-[var(--app-accent)]"
+              checked={remove}
+              disabled={working}
+              onChange={(event) => setRemove(event.target.checked)}
+            />
+            Also delete the .conductor folder
+          </label>
+          <code className="block select-text text-muted-foreground">
+            {root}/.conductor
+          </code>
+          {remove ? (
+            <p className="text-destructive">
+              Permanently deletes everything in this folder, including ignored
+              files and private values. Committing the deletion removes shared
+              files for teammates.
+            </p>
+          ) : (
+            <p className="text-muted-foreground">
+              All repository files will stay in place.
+            </p>
+          )}
+        </div>
+        {error && (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        )}
+        <DialogFooter>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={working}
+            onClick={onClose}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant={remove ? "destructive" : "default"}
+            size="sm"
+            disabled={working}
+            onClick={() => onUnlink(remove)}
+          >
+            {working
+              ? "Unlinking…"
+              : remove
+                ? "Unlink and delete folder"
+                : "Unlink"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }

@@ -465,7 +465,7 @@ pub(super) fn project(
     let mut slugs = format::Slugs::default();
     for path in stored
         .keys()
-        .filter(|path| path.starts_with("environments/"))
+        .filter(|path| path.starts_with("variables/environments/"))
     {
         if let Some(stem) = path.strip_suffix(".json") {
             slugs.reserve(stem);
@@ -475,7 +475,7 @@ pub(super) fn project(
         "SELECT e.id, e.name, f.path FROM environments e
          LEFT JOIN repository_files f ON f.kind = 'environment'
             AND f.entity_id = e.id AND f.collection_id = e.collection_id
-         WHERE e.collection_id = ? AND e.archived = 0 ORDER BY e.id",
+         WHERE e.collection_id = ? AND e.archived = 0 AND e.private_file IS NULL ORDER BY e.id",
     )?;
     let mut rows = environments.query([collection_id])?;
     while let Some(row) = rows.next()? {
@@ -494,14 +494,14 @@ pub(super) fn project(
             path
         } else {
             if let Some(root) = root.take() {
-                for path in format::list(root, "environments")? {
+                for path in format::list(root, "variables/environments")? {
                     if let Some(stem) = path.to_ascii_lowercase().strip_suffix(".json") {
                         slugs.reserve(stem);
                     }
                 }
                 values::reserve_environment_paths(root, &mut slugs)?;
             }
-            slugs.file("environments", &environment.name)
+            slugs.file("variables/environments", &environment.name)
         };
         put(&mut files, path, Entity::Environment(environment))?;
     }

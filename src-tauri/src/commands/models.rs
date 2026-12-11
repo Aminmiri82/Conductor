@@ -27,6 +27,7 @@ pub struct RepositoryPublishScope {
     pub name: String,
     pub shared_keys: BTreeSet<String>,
     pub secret_keys: BTreeSet<String>,
+    pub local_by_default: BTreeSet<String>,
 }
 
 /// A collection with what it holds, for the settings page. Kept apart from
@@ -101,6 +102,11 @@ pub struct ImportedCollection {
 #[serde(rename_all = "camelCase")]
 pub struct EnvironmentSummary {
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub private_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared_file: Option<String>,
+
     /// The collection that owns this environment.
     pub collection_id: String,
     pub name: String,
@@ -372,6 +378,8 @@ pub enum SharedVariableChange {
 #[derive(PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SharePreview {
+    pub enabled: bool,
+    pub previous: Option<String>,
     pub destination: String,
     pub key: String,
     pub value: String,
@@ -410,6 +418,7 @@ pub struct CreateEnvironmentInput {
 #[derive(Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateEnvironmentInput {
+    pub name: Option<String>,
     pub environment_id: String,
 }
 
@@ -611,4 +620,36 @@ mod tests {
             r#"["text","file"]"#
         );
     }
+}
+
+#[derive(Deserialize, specta::Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PrivateEnvironmentAction {
+    Create {
+        collection_id: String,
+        name: String,
+    },
+    Copy {
+        environment_id: String,
+        name: String,
+    },
+    Share {
+        environment_id: String,
+        name: String,
+        values: BTreeMap<String, String>,
+    },
+    Move {
+        environment_id: String,
+    },
+    Rename {
+        environment_id: String,
+        name: String,
+    },
+    Delete {
+        environment_id: String,
+    },
 }

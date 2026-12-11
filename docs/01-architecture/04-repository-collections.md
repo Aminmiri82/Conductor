@@ -1,6 +1,6 @@
 ---
 title: Repository Collections
-description: Share request definitions and public defaults through Git while keeping credentials in an ignored local file.
+description: Share request definitions and public defaults through Git while keeping credentials in ignored local files.
 ---
 
 A team can keep one collection in its repository. Conductor or a text editor
@@ -8,7 +8,7 @@ can edit the shared files, and Git carries them across clones and branches.
 
 ## First Request From A Fresh Clone
 
-The shared directory looks like this:
+After you open the collection, the directory includes your ignored local file.
 
 ```text
 .conductor/
@@ -17,9 +17,15 @@ The shared directory looks like this:
   requests/
     root.json
     users.json
-  environments/
-    development.json
-  local.json
+  variables/
+    collection/
+      collection.json
+      collection.local.json
+    environments/
+      example.json
+      local.json
+      local.local.json
+      prod.local.json
 ```
 
 Open the repository root or its `.conductor` directory with **Open from
@@ -27,15 +33,13 @@ repository…**. This example uses a local server that accepts
 `GET /health`. The team commits the following manifest, request, environment,
 and ignore rules.
 
-`collection.json` identifies the collection and can include shared collection
-variables and auth.
+`collection.json` identifies the collection and holds folders and auth.
 
 ```json
 {
   "conductorFormat": 2,
   "id": "cc09ff96-52a8-411a-9c1b-188801196f11",
-  "name": "Example API",
-  "values": { "apiVersion": "v1" }
+  "name": "Example API"
 }
 ```
 
@@ -55,75 +59,92 @@ variables and auth.
 }
 ```
 
-`environments/development.json` supplies a public URL and declares a required
-secret by key. Both the manifest and environment files support `values` and
-`secrets`.
+## Paired Variable Files
+
+Each scope has a shared file and an optional local file. Only the filename
+determines which one Conductor writes. A collection always uses
+`variables/collection/collection.json` and `variables/collection/collection.local.json`.
+For example, the shared file can contain `{ "apiVersion": "v1" }`.
+
+Environments live directly under `variables/environments/`. Use lowercase
+letters, digits and hyphens in a filename. Save the file in an editor and
+focus Conductor to refresh it.
+
+| Files | Result |
+| --- | --- |
+| `example.json` | Shared template |
+| `local.json` and `local.local.json` | Shared defaults with personal overrides |
+| `prod.local.json` | Private environment excluded from Git and Postman exports |
+
+For the Health request above, create `variables/environments/local.json`.
 
 ```json
 {
-  "id": "9ce8609b-e932-4678-9d57-5ff4f50b9736",
-  "name": "Development",
-  "values": { "baseUrl": "http://127.0.0.1:18766" },
-  "secrets": ["token"]
+  "baseUrl": "http://127.0.0.1:18766",
+  "token": null
 }
 ```
 
-`.gitignore` belongs in `.conductor`. Conductor ensures these rules exist
-when creating or linking the repository. After a branch change, refresh restores a
-missing rules file if private values are still present. Keep the rules on
-shared branches so Git protects the file before Conductor refreshes.
+A string sets a shared default. A `null` declares a required secret.
+Conductor creates a blank entry for each missing secret in the matching
+`local.local.json` on link, declaration or refresh. Existing entries stay
+intact. A missing secret blocks fallback to a variable of the same name.
+Fill the token in locally, select **local**, then send **Health**.
+
+```json
+{
+  "token": "your-local-token"
+}
+```
+
+Local strings override the corresponding defaults. Use an object like
+`{ "value": "personal", "sensitive": true }` to mask a value or add
+`"enabled": false` to disable it. Masking and file location are independent.
+Required secrets are masked automatically. Environment variables override
+collection variables, which override device globals. Globals never enter
+repository files.
+
+The filename supplies the default display name. Conductor can write
+`$name` for a display name and `$id` for a shared environment's UUID.
+These keys are reserved. Neither is required when writing a file by hand.
+Renaming in the app keeps filenames stable. When renaming on disk, move
+both files together. A local file left behind becomes a private environment.
+A matching shared file on another branch pairs with it again.
+
+## Editing And Sharing
+
+Open **Settings → Variables**. Table edits go to the local file. **Use shared
+value** removes an override. **Edit shared value** changes the public default.
+**Declare required secret** adds a shared key with a null value.
+**Make shared** on a local variable lets you review the value and destination
+before removing the override. You can share a credential or replace an existing
+default after confirmation. Conductor checks that the reviewed values still
+match the files. Removing the last override deletes the paired local file.
+An empty standalone private file still defines an environment.
+
+**New environment** and **Duplicate environment** default to private.
+Duplicate a shared example as **local** for a personal copy of the current
+values. A shared duplicate keeps public defaults and local overrides separate.
+A private source always duplicates privately.
+
+**Make private** saves effective values to the local file before deleting the
+shared file. Committing the deletion removes it for teammates. Earlier commits
+and other copies still contain anything previously shared. **Make shared** on
+a private environment publishes its name and only the checked values. Leave
+everything unchecked to share an empty template. Checked values become readable and enabled, even if they were masked or disabled. Use separate service permissions and credentials for production.
+
+## Git And Publication
+
+Commit `.conductor/.gitignore` with these rules. Conductor adds missing rules
+on setup or refresh. Only the first rule matches variable files. The others
+cover temporary files and recovery links.
 
 ```gitignore
-/local.json
-/.local.json-*.tmp
+*.local.json
+.local.json-*.tmp
 .conductor-*.tmp
 .*.conductor-deleted-*.tmp
 ```
-
-Create `local.json` with your own token or enter it in the Variables tab.
-Environment entries use the filename stem. For
-`environments/development.json`, use `development` as the key.
-
-```json
-{
-  "environments": {
-    "development": { "token": "your-local-token" }
-  }
-}
-```
-
-Select **Development**, open **Health**, and send the request. A
-`collection` map at the top level of `local.json` can override
-collection-scope defaults. Strings are sufficient for ordinary values. An
-entry such as `{ "value": "...", "enabled": false }` disables a key at
-that scope. Add `"sensitive": true` to mask a private entry in the app.
-Declared secrets are masked automatically. **Use shared value** removes the
-local key and shows the team default again. Removing the key in a text editor
-has the same effect on refresh. **Edit shared value** writes a public default
-to the collection or environment file. **Declare required secret** in
-Settings → Variables adds the key to the shared file. Teammates enter their
-own values locally.
-
-For a local-only collection or environment variable, choose **Make shared**
-in Settings → Variables or the request’s Variables tab. Review the value
-and destination file. Confirming writes the shared default and removes
-your local entry in that scope. A marked or required secret needs an
-extra confirmation. Converting a required secret removes its declaration.
-Enable disabled variables and fill in missing secrets before sharing.
-Conductor checks saved auth and recognized credential headers again when
-you confirm. Keys they reference must stay local. Globals belong to the
-device and have no repository sharing actions.
-
-Conductor keeps the filename when you change an environment's display name.
-If you rename or remove its file on disk, Conductor reports the old key as
-orphaned on refresh and leaves the entry in place. Rename the key in
-`local.json` to move those values to the new stem. The file at a matching
-stem receives its local overrides, including when a branch restores that file.
-Each stem identifies one file in the flat `environments/` directory. Conductor
-adds a numeric suffix to avoid collisions with existing files and local keys
-when creating environments. Repeated keys make `local.json` invalid for
-Conductor, which reports a parse error and leaves the file intact. Variable
-edits preserve the bytes of untouched entries.
 
 Conductor verifies that the local file is ignored and untracked before
 writing. It blocks private writes if `.conductor` is itself a Git checkout.
@@ -138,20 +159,22 @@ Publish stages its files in a sibling directory so it can install the
 collection with one rename. The staging directory writes its own ignore
 rules before placing collection files there.
 
-When copying a local collection, Conductor leaves the original intact.
+In **Settings → Collections**, choose **Link to repository** and a folder
+without a collection. **Link this collection** keeps the same collection
+in the sidebar. **Link a copy** leaves the original intact.
 It [replaces inline credentials](../../src-tauri/src/commands/collections/repository/credentials.rs)
 in collection, folder and request auth and recognized headers with required
 collection variables. Only their names appear in the preview. The values go
-into the ignored `local.json` file. Existing variable references stay in place.
+into `variables/collection/collection.local.json`. Existing variable references stay in place.
 For a credential such as `Custom {{token}}`, the copy stores the prefix
 (including the space) locally and uses two adjacent references. The original
 `{{token}}` still follows the selected environment. Each referenced variable
 is treated as a secret in the collection and its environments.
 
-Select **Keep local** for any other value that should stay private. Review
-the choices and select **Create copy**. When exporting a linked
+Select **Keep local** for any other value that should stay private. You can
+clear it to share a flagged variable. Review your choices before confirming. When exporting a linked
 collection to Postman, Conductor includes shared defaults and required
-secret names. It omits values from `local.json`. Ordinary collections
+secret names. It omits private environments and local values. Ordinary collections
 continue to export their stored variables.
 
 ## Request And Folder Identity
@@ -168,8 +191,13 @@ requests and reports the collision. The next save in that group assigns
 distinct keys.
 
 Only `conductorFormat: 2` is supported. Each linked checkout has its own
-SQLite cache and app-side IDs. **Remove from this device** removes the cache
-and link. The shared files and `local.json` remain in the repository folder.
+SQLite cache and app-side IDs. **Unlink from repository** keeps the last loaded
+requests and effective values as a local collection, even offline. Local
+exports can include private values. By default all repository files stay in
+place. **Also delete the .conductor folder** refreshes the collection and
+saves it locally before permanently removing the entire folder, including
+ignored files. Committing that deletion removes shared files for teammates.
+**Remove from this device** removes only the cache and link.
 
 When you have unsaved request drafts, Conductor asks before discarding them
 as part of switching, importing, creating, or opening a collection. This
@@ -191,12 +219,12 @@ affected directories between dependent edits and before reporting success.
 | Give a populated placeholder folder its first name | Copy the group to its named path, update the manifest, then remove the old path. |
 | Delete a folder tree | Create recovery links for the affected groups, remove the groups, then remove the folder definitions from the manifest. Restore from the links if a later step fails. |
 | Move an existing folder or edit collection or folder auth | Replace the manifest. Group paths and folder IDs stay stable. |
-| Create, rename, or delete an environment | Update its shared file. Local entries remain when a file is removed. |
-| Duplicate an environment with local overrides or import local environment values | Write local entries under the allocated filename stem, then write the shared file. Until the new environment exists, those local entries have no active scope. |
+| Create, rename, or delete an environment | Edit the corresponding file. Removing a shared file leaves any local file private. |
+| Duplicate an environment with local overrides or import local environment values | Write the local file under the allocated stem, then the shared file. |
 | Make a local value shared | Write the shared default first, then remove the matching local override. If cleanup fails, review the override before using **Use shared value**. |
-| Edit or reset linked variables, including a test-script batch | Replace `local.json` once for the repository. |
+| Edit or reset linked variables, including a test-script batch | Replace each affected private file once. |
 | Transfer a variable between repositories or into or out of global scope | Write or commit the destination before removing the source. |
-| Publish a copy | Validate a staged shared directory and install it with one rename. Then copy private values to the ignored file and link the cache. A retry recognizes the installed manifest ID, fills missing local keys, and finishes linking. |
+| Publish a copy | Validate a staged shared directory and install it with one rename. Then copy private values to the ignored files and link the cache. A retry recognizes the installed manifest ID, fills missing local keys, and finishes linking. |
 
 The first screen reads the SQLite cache. A refresh checks file paths and
 metadata before reading contents. Git changes and hand-edits are reflected
@@ -219,4 +247,5 @@ environment ID is remembered when it disappears temporarily on another branch.
 The format and file operations live in
 [repository commands](../../src-tauri/src/commands/collections/repository/mod.rs).
 The [linked variable code](../../src-tauri/src/commands/collections/repository/values.rs)
-rebuilds the SQLite variable cache from the shared files and `local.json`.
+rebuilds the SQLite variable cache from the shared files, matching overrides,
+and [private environments](../../src-tauri/src/commands/collections/repository/values/private.rs).

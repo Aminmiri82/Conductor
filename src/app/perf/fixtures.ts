@@ -78,11 +78,13 @@ export const fixtures = {
     });
     for (let e = 0; e < 3; e++) {
       const id = uuid(500 + e);
-      files[`.conductor/environments/env-${e}.json`] = JSON.stringify({
-        id,
-        name: `Environment ${e}`,
-        values: { baseUrl: echoUrl },
-      });
+      files[`.conductor/variables/environments/env-${e}.json`] = JSON.stringify(
+        {
+          $id: id,
+          $name: `Environment ${e}`,
+          baseUrl: echoUrl,
+        },
+      );
     }
     return { files, info: {} };
   },

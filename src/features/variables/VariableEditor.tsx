@@ -246,7 +246,11 @@ const VariableEditor = memo(function VariableEditor({
           {activeEnvironmentName
             ? ` Active environment: ${activeEnvironmentName}.`
             : ""}
-          {linked ? " Edits are saved in .conductor/local.json." : ""}
+          {linked
+            ? activeEnvironment?.privateFile
+              ? ` Environment edits stay in .conductor/${activeEnvironment.privateFile}.`
+              : " Collection and environment edits stay in their .local.json files."
+            : ""}
         </div>
         <div className="flex items-center gap-2">
           <span className="w-16 text-right text-xs text-[var(--app-dim)]">
@@ -343,9 +347,12 @@ const VariableEditor = memo(function VariableEditor({
                   )}
                   <div className="flex items-center justify-end gap-0.5 pr-1">
                     {linked &&
-                    row.origin === "local" &&
-                    !row.presentation?.editShared &&
-                    row.enabled &&
+                    !(
+                      row.scope === "environment" &&
+                      activeEnvironment?.privateFile
+                    ) &&
+                    (row.origin === "local" ||
+                      row.origin === "missingSecret") &&
                     row.scope !== "global" &&
                     row.scope === row.originalScope ? (
                       <Button

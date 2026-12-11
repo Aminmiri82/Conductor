@@ -594,7 +594,7 @@ mod tests {
         for path in [
             "collection.json",
             "requests/crm.json",
-            "environments/environment.json",
+            "variables/environments/environment.json",
         ] {
             let shared = fs::read_to_string(root.0.join(".conductor").join(path)).unwrap();
             for private in [

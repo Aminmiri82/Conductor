@@ -7,19 +7,19 @@ fn refresh_reports_a_duplicate_shared_key_and_keeps_its_last_good_value() {
     let mut connection = test_connection();
     let link = connect(&mut connection, &root.0, true, None).unwrap();
     let id = add_environment(&mut connection, &link.collection_id, "Development");
-    let path = root.0.join(".conductor/environments/development.json");
+    let path = root
+        .0
+        .join(".conductor/variables/environments/development.json");
     let id_on_disk = remote_id(&id);
     fs::write(
         &path,
-        format!(
-            r#"{{"id":"{id_on_disk}","name":"Development","values":{{"baseUrl":"/original"}}}}"#
-        ),
+        format!(r#"{{"$id":"{id_on_disk}","$name":"Development","baseUrl":"/original"}}"#),
     )
     .unwrap();
     refresh_all(&mut connection).unwrap();
 
     let duplicate = format!(
-        r#"{{"id":"{id_on_disk}","name":"Development","values":{{"baseUrl":"/first","base\u0055rl":"/second"}}}}"#
+        r#"{{"$id":"{id_on_disk}","$name":"Development","baseUrl":"/first","base\u0055rl":"/second"}}"#
     );
     fs::write(&path, &duplicate).unwrap();
     let refresh = refresh_all(&mut connection).unwrap();
@@ -30,7 +30,10 @@ fn refresh_reports_a_duplicate_shared_key_and_keeps_its_last_good_value() {
         .issue
         .as_deref()
         .unwrap();
-    assert!(issue.contains("environments/development.json"), "{issue}");
+    assert!(
+        issue.contains("variables/environments/development.json"),
+        "{issue}"
+    );
     assert!(issue.contains(r#"duplicate JSON key "baseUrl""#), "{issue}");
 
     let variables = read_variables(

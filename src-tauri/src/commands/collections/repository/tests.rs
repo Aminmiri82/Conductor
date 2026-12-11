@@ -244,8 +244,8 @@ fn moves_keep_request_identity_and_relink_preserves_local_values() {
         SaveRequestResult::Saved { .. }
     ));
     fs::write(
-        root.join(".conductor/local.json"),
-        br#"{"collection":{"token":{"value":"private-token","sensitive":true}}}"#,
+        root.join(".conductor/variables/collection/collection.local.json"),
+        br#"{"token":{"value":"private-token","sensitive":true}}"#,
     )
     .unwrap();
     fs::rename(&root, &moved).unwrap();
@@ -363,9 +363,11 @@ fn review_regression_publishing_keeps_secret_named_defaults_out_of_the_shared_ma
     let preview = publish_preview(&connection, &source).unwrap();
     connect(&mut connection, &root.0, true, Some((&source, &preview))).unwrap();
 
-    let manifest =
-        format::parse_manifest(&fs::read(root.0.join(".conductor/collection.json")).unwrap())
-            .unwrap();
+    let manifest = format::parse_variables(
+        &fs::read(root.0.join(".conductor").join(values::COLLECTION)).unwrap(),
+        None,
+    )
+    .unwrap();
     assert_eq!(
         manifest.secrets,
         keys.into_iter().map(str::to_owned).collect()
@@ -404,16 +406,26 @@ fn review_regression_publish_preview_keeps_user_selected_keys_private() {
     assert!(!root.0.join(".conductor").exists());
 
     connect(&mut connection, &root.0, true, Some((&source, &preview))).unwrap();
-    let manifest =
-        format::parse_manifest(&fs::read(root.0.join(".conductor/collection.json")).unwrap())
-            .unwrap();
+    let manifest = format::parse_variables(
+        &fs::read(
+            root.0
+                .join(".conductor/variables/collection/collection.json"),
+        )
+        .unwrap(),
+        None,
+    )
+    .unwrap();
     assert!(manifest.values.is_empty());
     assert_eq!(manifest.secrets, preview[0].secret_keys);
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(
-            &fs::read(root.0.join(".conductor/local.json")).unwrap()
+            &fs::read(
+                root.0
+                    .join(".conductor/variables/collection/collection.local.json")
+            )
+            .unwrap()
         )
-        .unwrap()["collection"]["host"]["value"],
+        .unwrap()["host"]["value"],
         "private-host",
     );
 }
@@ -454,26 +466,31 @@ fn publishing_shares_public_values_and_keeps_private_values_in_local_json() {
     ).unwrap();
     let preview = publish_preview(&connection, &source).unwrap();
     let link = connect(&mut connection, &root.0, true, Some((&source, &preview))).unwrap();
-    let path = format::list(&root.0, "environments")
+    let path = format::list(&root.0, "variables/environments")
         .unwrap()
-        .pop()
+        .into_iter()
+        .find(|path| !format::private_filename(path))
         .unwrap();
-    let shared =
-        format::parse_environment(&format::read(&root.0, &path).unwrap().unwrap()).unwrap();
+    let shared = format::parse_variables(
+        &format::read(&root.0, &path).unwrap().unwrap(),
+        Some(("dev", None)),
+    )
+    .unwrap();
     assert_eq!(
         shared.values.get("host").map(String::as_str),
         Some("current-host")
     );
     assert!(shared.secrets.contains("token"));
     assert!(!shared.values.contains_key("token"));
-    let private = fs::read_to_string(root.0.join(".conductor/local.json")).unwrap();
+    let private = fs::read_to_string(
+        root.0
+            .join(".conductor/variables/environments/environment.local.json"),
+    )
+    .unwrap();
     assert!(private.contains("private-token"));
     let local: serde_json::Value = serde_json::from_str(&private).unwrap();
-    let stem = Path::new(&path).file_stem().unwrap().to_str().unwrap();
-    assert_eq!(
-        local["environments"][stem]["token"]["value"],
-        "private-token"
-    );
+
+    assert_eq!(local["token"]["value"], "private-token");
     assert!(!private.contains("current-host"));
     let values: String = connection
         .query_row(
@@ -513,17 +530,17 @@ fn review_regression_rejects_private_writes_to_a_tracked_file_in_a_nested_checko
     let directory = root.0.join(".conductor");
     git_init(&directory);
     let placeholder = b"{}";
-    let path = directory.join("local.json");
+    let path = directory.join(values::LOCAL);
     fs::write(&path, placeholder).unwrap();
     assert!(std::process::Command::new("git")
-        .args(["add", "-f", "--", "local.json"])
+        .args(["add", "-f", "--", values::LOCAL])
         .current_dir(&directory)
         .status()
         .unwrap()
         .success());
 
     let selected = canonical_root(directory.to_str().unwrap()).unwrap();
-    let local = serde_json::from_slice(QA_PRIVATE_BYTES).unwrap();
+    let local = values::LocalValues::fixture(QA_PRIVATE_BYTES);
     let error = values::write_local(&selected, &local).unwrap_err();
     assert!(error
         .to_string()
@@ -560,7 +577,7 @@ fn review_regression_git_hides_shared_write_and_publish_staging_leftovers() {
 
 const QA_INTERRUPTED_LOCAL: &str =
     ".conductor/.local.json-2cace730-9dac-4381-b33d-2da1c4215d8e.tmp";
-const QA_PRIVATE_BYTES: &[u8] = br#"{"collection":{"token":"qa-private-atomic-write-token"}}"#;
+const QA_PRIVATE_BYTES: &[u8] = br#"{"token":"qa-private-atomic-write-token"}"#;
 
 #[test]
 fn qa_interrupted_initial_private_write_is_ignored_while_rules_are_present() {
@@ -571,7 +588,10 @@ fn qa_interrupted_initial_private_write_is_ignored_while_rules_are_present() {
     // Exiting after writing and syncing the first temporary file can leave it
     // on disk before the local.json name is installed.
     fs::write(root.0.join(QA_INTERRUPTED_LOCAL), QA_PRIVATE_BYTES).unwrap();
-    assert!(!root.0.join(".conductor/local.json").exists());
+    assert!(!root
+        .0
+        .join(".conductor/variables/collection/collection.local.json")
+        .exists());
     assert!(!unignored_files(&root.0).contains(QA_INTERRUPTED_LOCAL));
 }
 
@@ -583,13 +603,16 @@ fn qa_private_write_rejects_ignore_rules_that_reinclude_temporary_files() {
     connect(&mut connection, &root.0, true, None).unwrap();
     fs::write(
         root.0.join(".conductor/.gitignore"),
-        b"/local.json\n/.local.json-*.tmp\n!/.local.json-*.tmp\n",
+        b"*.local.json\n.local.json-*.tmp\n!.local.json-*.tmp\n",
     )
     .unwrap();
-    let local = serde_json::from_slice(QA_PRIVATE_BYTES).unwrap();
+    let local = values::LocalValues::fixture(QA_PRIVATE_BYTES);
     let error = values::write_local(&root.0, &local).unwrap_err();
     assert!(error.to_string().contains("ignored by Git and untracked"));
-    assert!(!root.0.join(".conductor/local.json").exists());
+    assert!(!root
+        .0
+        .join(".conductor/variables/collection/collection.local.json")
+        .exists());
     assert!(!unignored_files(&root.0).contains(".local.json-"));
 }
 
@@ -602,9 +625,11 @@ fn qa_request_save_rename_move_and_refresh_keep_the_private_token_local() {
     let collection = &link.collection_id;
     let folder = add_users_folder(&mut connection, collection);
     let mut request = add(&mut connection, collection, "Fetch", None);
-    let local = serde_json::from_slice(QA_PRIVATE_BYTES).unwrap();
+    let local = values::LocalValues::fixture(QA_PRIVATE_BYTES);
     values::write_local(&root.0, &local).unwrap();
-    let private_path = root.0.join(".conductor/local.json");
+    let private_path = root
+        .0
+        .join(".conductor/variables/collection/collection.local.json");
     let original = fs::read(&private_path).unwrap();
     let assert_private = || {
         assert_eq!(fs::read(&private_path).unwrap(), original);
@@ -667,10 +692,12 @@ fn qa_private_write_rejects_local_json_symlink_without_touching_its_target() {
     connect(&mut connection, &root.0, true, None).unwrap();
     let target = root.0.join("shared.json");
     fs::write(&target, b"{}").unwrap();
-    let link = root.0.join(".conductor/local.json");
+    let link = root
+        .0
+        .join(".conductor/variables/collection/collection.local.json");
     std::os::unix::fs::symlink(&target, &link).unwrap();
 
-    let local = serde_json::from_slice(QA_PRIVATE_BYTES).unwrap();
+    let local = values::LocalValues::fixture(QA_PRIVATE_BYTES);
     let error = values::write_local(&root.0, &local).unwrap_err();
     assert!(error.to_string().contains("must be a regular file"));
     assert_eq!(fs::read_link(link).unwrap(), target);
@@ -684,9 +711,11 @@ fn qa_private_write_without_git_uses_safe_rules_or_refuses() {
         let root = Scratch::new();
         let mut connection = test_connection();
         connect(&mut connection, &root.0, true, None).unwrap();
-        let local = serde_json::from_slice(QA_PRIVATE_BYTES).unwrap();
+        let local = values::LocalValues::fixture(QA_PRIVATE_BYTES);
         values::write_local(&root.0, &local).unwrap();
-        let path = root.0.join(".conductor/local.json");
+        let path = root
+            .0
+            .join(".conductor/variables/collection/collection.local.json");
         assert!(fs::read_to_string(&path)
             .unwrap()
             .contains("qa-private-atomic-write-token"));
@@ -1021,7 +1050,11 @@ fn publishing_can_be_retried_when_the_initial_database_write_fails() {
         .unwrap();
     assert!(error.to_string().contains("simulated link write failure"));
     assert!(repository_exists(&root.0).unwrap());
-    fs::remove_file(root.0.join(".conductor/local.json")).unwrap();
+    fs::remove_file(
+        root.0
+            .join(".conductor/variables/collection/collection.local.json"),
+    )
+    .unwrap();
     connection
         .execute_batch("DROP TRIGGER reject_link_write")
         .unwrap();
@@ -1031,11 +1064,18 @@ fn publishing_can_be_retried_when_the_initial_database_write_fails() {
         panic!("the installed key is still shared");
     };
     assert!(error.to_string().contains("already published"));
-    assert!(!root.0.join(".conductor/local.json").exists());
+    assert!(!root
+        .0
+        .join(".conductor/variables/collection/collection.local.json")
+        .exists());
 
     let retry = connect(&mut connection, &root.0, false, None);
     assert!(retry.is_ok(), "retry failed: {:?}", retry.err());
-    let local = fs::read_to_string(root.0.join(".conductor/local.json")).unwrap();
+    let local = fs::read_to_string(
+        root.0
+            .join(".conductor/variables/collection/collection.local.json"),
+    )
+    .unwrap();
     assert!(local.contains("retry-secret"));
     assert!(local.contains("inline-retry"));
 }
@@ -1128,12 +1168,12 @@ fn removing_a_link_leaves_repository_and_local_file_intact() {
     let link = connect(&mut connection, &root.0, true, None).unwrap();
     let data = root.0.join(".conductor");
     assert_eq!(canonical_root(data.to_str().unwrap()).unwrap(), root.0);
-    let local = br#"{"collection":{"token":"fixture"}}"#;
-    fs::write(data.join("local.json"), local).unwrap();
+    let local = br#"{"token":"fixture"}"#;
+    fs::write(data.join(values::LOCAL), local).unwrap();
 
     super::super::remove_collection(&connection, &link.collection_id).unwrap();
     assert!(!linked(&connection, &link.collection_id).unwrap());
-    assert_eq!(fs::read(data.join("local.json")).unwrap(), local);
+    assert_eq!(fs::read(data.join(values::LOCAL)).unwrap(), local);
     assert!(data.join("collection.json").is_file());
     assert!(!data.join(".conductor").exists());
 }
@@ -1206,14 +1246,14 @@ fn private_token(connection: &Connection, scope: &str) -> Option<String> {
 }
 
 #[test]
-fn local_stems_survive_display_renames_and_report_file_renames() {
+fn local_stems_survive_display_renames_and_repair_after_file_renames() {
     let root = Scratch::new();
     let mut connection = test_connection();
     let link = connect(&mut connection, &root.0, true, None).unwrap();
     let id = add_environment(&mut connection, &link.collection_id, "Development");
     let data = root.0.join(".conductor");
-    let local_path = data.join("local.json");
-    let local = br#"{"environments":{"development":{"token":"fixture-development"}}}"#;
+    let local_path = data.join("variables/environments/development.local.json");
+    let local = br#"{"token":"fixture-development"}"#;
     fs::write(&local_path, local).unwrap();
     refresh_all(&mut connection).unwrap();
     assert_eq!(
@@ -1229,14 +1269,14 @@ fn local_stems_survive_display_renames_and_report_file_renames() {
         Ok(())
     })
     .unwrap();
-    let original = data.join("environments/development.json");
+    let original = data.join("variables/environments/development.json");
     assert!(original.is_file());
     assert_eq!(
         private_token(&connection, &id).as_deref(),
         Some("fixture-development")
     );
 
-    fs::rename(original, data.join("environments/renamed.json")).unwrap();
+    fs::rename(original, data.join("variables/environments/renamed.json")).unwrap();
     let target = values::target(
         &connection,
         &crate::commands::models::VariableTarget::Environment {
@@ -1250,31 +1290,21 @@ fn local_stems_survive_display_renames_and_report_file_renames() {
     assert!(error.to_string().contains("Refresh the repository"));
     assert_eq!(fs::read(&local_path).unwrap(), local);
 
-    let refresh = refresh_all(&mut connection).unwrap();
-    let issue = refresh.collections.as_ref().unwrap()[0]
-        .repository
-        .as_ref()
-        .unwrap()
-        .issue
-        .as_deref()
-        .unwrap();
-    assert!(issue.contains("orphaned") && issue.contains("development"));
-    assert!(!issue.contains("fixture-development"));
+    refresh_all(&mut connection).unwrap();
     assert_eq!(private_token(&connection, &id), None);
+    let envs = crate::commands::variables::read_environments(&connection).unwrap();
+    let private = envs.iter().find(|e| e.name == "development").unwrap();
+    assert_eq!(
+        private_token(&connection, &private.id).as_deref(),
+        Some("fixture-development")
+    );
     assert_eq!(fs::read(&local_path).unwrap(), local);
-
-    fs::write(
+    fs::rename(
         &local_path,
-        br#"{"environments":{"renamed":{"token":"fixture-development"}}}"#,
+        data.join("variables/environments/renamed.local.json"),
     )
     .unwrap();
-    let refresh = refresh_all(&mut connection).unwrap();
-    assert!(refresh.collections.as_ref().unwrap()[0]
-        .repository
-        .as_ref()
-        .unwrap()
-        .issue
-        .is_none());
+    refresh_all(&mut connection).unwrap();
     assert_eq!(
         private_token(&connection, &id).as_deref(),
         Some("fixture-development")
@@ -1282,33 +1312,34 @@ fn local_stems_survive_display_renames_and_report_file_renames() {
 }
 
 #[test]
-fn local_stems_keep_orphans_byte_stable_during_variable_edits() {
+fn local_stems_keep_other_files_byte_stable_during_variable_edits() {
     let root = Scratch::new();
     let mut connection = test_connection();
     let link = connect(&mut connection, &root.0, true, None).unwrap();
     let id = add_environment(&mut connection, &link.collection_id, "Development");
-    let local_path = root.0.join(".conductor/local.json");
-    let orphan = r#""ret\u0069red" : { "token" : "fixture-orphan" }"#;
+    let local_path = root
+        .0
+        .join(".conductor/variables/environments/development.local.json");
+    let other = root
+        .0
+        .join(".conductor/variables/environments/retired.local.json");
     let untouched = r#""ne\u0069ghbor" : { "sensitive": true, "value" : "fixture-neighbor" }"#;
-    let collection = r#""collection" : { "token" : "fixture-collection" }"#;
+    fs::write(&other, br#"{"token":"fixture-orphan"}"#).unwrap();
     fs::write(
-        &local_path,
-        format!(r#"{{{collection},"environments":{{{orphan},"development":{{{untouched},"token":"old"}},"empty":{{}}}}}}"#),
+        root.0.join(".conductor").join(values::LOCAL),
+        br#"{"token":"fixture-collection"}"#,
     )
     .unwrap();
-
+    fs::write(&local_path, format!(r#"{{{untouched},"token":"old"}}"#)).unwrap();
+    refresh_all(&mut connection).unwrap();
     let mut reopened = test_connection();
     let reopened_link = connect(&mut reopened, &root.0, false, None).unwrap();
-    let issue = reopened_link.collections[0]
+    assert!(reopened_link.collections[0]
         .repository
         .as_ref()
         .unwrap()
         .issue
-        .as_deref()
-        .unwrap();
-    assert!(issue.contains("retired") && issue.contains("empty"));
-    assert!(!issue.contains("fixture-orphan"));
-
+        .is_none());
     let target = values::target(
         &connection,
         &crate::commands::models::VariableTarget::Environment {
@@ -1328,33 +1359,43 @@ fn local_stems_keep_orphans_byte_stable_during_variable_edits() {
         Some("fixture-collection")
     );
     let after = fs::read_to_string(local_path).unwrap();
-    for member in [orphan, untouched, collection, r#""empty":{}"#] {
-        assert!(after.contains(member), "untouched member changed: {member}");
-    }
+    assert!(after.contains(untouched));
+    assert_eq!(fs::read(&other).unwrap(), br#"{"token":"fixture-orphan"}"#);
 }
 
 #[test]
-fn local_stems_disambiguate_colliding_names_and_reserve_orphans() {
+fn local_stems_disambiguate_colliding_names_and_reserve_private_files() {
     let root = Scratch::new();
     let mut connection = test_connection();
     let link = connect(&mut connection, &root.0, true, None).unwrap();
-    let local_path = root.0.join(".conductor/local.json");
-    fs::write(
-        &local_path,
-        br#"{"environments":{"team-dev":{"token":"fixture-orphan"}}}"#,
-    )
-    .unwrap();
+    let local_path = root
+        .0
+        .join(".conductor/variables/environments/team-dev.local.json");
+    fs::write(&local_path, br#"{"token":"fixture-orphan"}"#).unwrap();
     let first = add_environment(&mut connection, &link.collection_id, "Team Dev");
     let second = add_environment(&mut connection, &link.collection_id, "Team-Dev");
-    let paths = format::list(&root.0, "environments").unwrap();
+    let paths: Vec<_> = format::list(&root.0, "variables/environments")
+        .unwrap()
+        .into_iter()
+        .filter(|p| !format::private_filename(p))
+        .collect();
     assert_eq!(
         paths,
         [
-            "environments/team-dev-2.json",
-            "environments/team-dev-3.json"
+            "variables/environments/team-dev-2.json",
+            "variables/environments/team-dev-3.json"
         ]
     );
-    fs::write(&local_path, br#"{"environments":{"team-dev":{"token":"fixture-orphan"},"team-dev-2":{"token":"first"},"team-dev-3":{"token":"second"}}}"#).unwrap();
+    fs::write(
+        local_path.with_file_name("team-dev-2.local.json"),
+        br#"{"token":"first"}"#,
+    )
+    .unwrap();
+    fs::write(
+        local_path.with_file_name("team-dev-3.local.json"),
+        br#"{"token":"second"}"#,
+    )
+    .unwrap();
     refresh_all(&mut connection).unwrap();
     assert_eq!(private_token(&connection, &first).as_deref(), Some("first"));
     assert_eq!(
@@ -1369,8 +1410,10 @@ fn local_stems_reject_duplicate_json_keys_without_rewriting_the_file() {
     let mut connection = test_connection();
     let link = connect(&mut connection, &root.0, true, None).unwrap();
     add_environment(&mut connection, &link.collection_id, "Development");
-    let local_path = root.0.join(".conductor/local.json");
-    let duplicate = br#"{"environments":{"development":{"token":"first"},"developm\u0065nt":{"token":"second"}}}"#;
+    let local_path = root
+        .0
+        .join(".conductor/variables/collection/collection.local.json");
+    let duplicate = br#"{"token":"first","tok\u0065n":"second"}"#;
     fs::write(&local_path, duplicate).unwrap();
     let refresh = refresh_all(&mut connection).unwrap();
     let issue = refresh.collections.as_ref().unwrap()[0]
@@ -1511,14 +1554,152 @@ fn a_private_refresh_during_send_does_not_hide_a_collection_rename_from_the_side
         serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     manifest["name"] = serde_json::json!("Renamed collection");
     fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    fs::write(
-        data.join(values::LOCAL),
-        br#"{"collection":{"token":"test-fixture"}}"#,
-    )
-    .unwrap();
+    fs::write(data.join(values::LOCAL), br#"{"token":"test-fixture"}"#).unwrap();
 
-    refresh_private_for_send(&mut connection, &linked.collection_id).unwrap();
+    refresh_private_for_send(&mut connection, &linked.collection_id, None).unwrap();
     let refresh = refresh_workspace(&mut connection, &linked.collections).unwrap();
 
     assert_eq!(refresh.collections.unwrap()[0].name, "Renamed collection");
+}
+
+#[test]
+fn link_and_unlink_keep_one_collection_and_its_effective_values_even_offline() {
+    use crate::commands::{
+        models::VariableTarget,
+        variables::{read_environments, read_variables},
+    };
+    let root = Scratch::new();
+    let mut db = test_connection();
+    let id = fixtures::collection(&db);
+    let folder = fixtures::folder(&mut db, &id, None);
+    fixtures::request(&mut db, &id, Some(&folder));
+    let scope = VariableTarget::Collection {
+        collection_id: id.clone(),
+    };
+    fixtures::variable(&db, &scope, "accessToken", "sample");
+    let mut preview = publish_preview(&db, &id).unwrap();
+    let collection = preview
+        .iter_mut()
+        .find(|p| p.environment_id.is_none())
+        .unwrap();
+    assert!(collection.secret_keys.remove("accessToken"));
+    collection.shared_keys.insert("accessToken".into());
+    let opened = connect_inner(&mut db, &root.0, true, Some((&id, &preview)), Some(&id)).unwrap();
+    assert_eq!(opened.collection_id, id);
+    assert_eq!(opened.collections.len(), 1);
+    let dir = root.0.join(".conductor");
+    assert!(fs::read_to_string(dir.join(values::COLLECTION))
+        .unwrap()
+        .contains("sample"));
+    fs::write(
+        dir.join("variables/collection/collection.local.json"),
+        br#"{"accessToken":"override"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("variables/environments/dev.local.json"),
+        br#"{"region":"west"}"#,
+    )
+    .unwrap();
+    refresh_all(&mut db).unwrap();
+    let target = values::target(&db, &scope).unwrap().unwrap();
+    let preview = values::preview_share(&db, &target, "accessToken").unwrap();
+    values::edit_shared(
+        &db,
+        &target,
+        "accessToken",
+        crate::commands::models::SharedVariableChange::MakeShared { preview },
+    )
+    .unwrap();
+    assert!(!dir
+        .join("variables/collection/collection.local.json")
+        .exists());
+    refresh_all(&mut db).unwrap();
+    let offline = root.0.join("offline");
+    fs::rename(&dir, &offline).unwrap();
+    let (local, warning) = unlink(&mut db, &id, None).unwrap();
+    assert!(warning.is_none());
+    assert_eq!(local.collection_id, id);
+    assert_eq!(local.collections.len(), 1);
+    assert!(!linked(&db, &id).unwrap());
+    assert_eq!(read_variables(&db, &scope).unwrap()[0].value, "override");
+    let env = read_environments(&db).unwrap().pop().unwrap();
+    assert!(env.private_file.is_none());
+    assert_eq!(
+        read_variables(
+            &db,
+            &VariableTarget::Environment {
+                environment_id: env.id
+            }
+        )
+        .unwrap()[0]
+            .value,
+        "west"
+    );
+    assert!(offline
+        .join("variables/environments/dev.local.json")
+        .exists());
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM requests WHERE collection_id=?",
+            [&id],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    publish_preview(&db, &id).unwrap();
+}
+
+#[test]
+fn unlink_only_deletes_the_confirmed_folder_after_saving_external_edits() {
+    use crate::commands::{models::VariableTarget, variables::read_variables};
+    for delete in [false, true] {
+        let root = Scratch::new();
+        let mut db = test_connection();
+        let id = connect(&mut db, &root.0, true, None).unwrap().collection_id;
+        let dir = root.0.join(".conductor");
+        fs::write(root.0.join("keep.txt"), "untouched").unwrap();
+        fs::write(dir.join(values::LOCAL), br#"{"host":"latest"}"#).unwrap();
+        let (_, warning) = unlink(
+            &mut db,
+            &id,
+            delete.then_some(root_string(&root.0).unwrap()),
+        )
+        .unwrap();
+        assert!(warning.is_none());
+        assert!(!linked(&db, &id).unwrap());
+        assert_eq!(dir.exists(), !delete);
+        assert!(root.0.join("keep.txt").is_file());
+        if delete {
+            assert_eq!(
+                read_variables(&db, &VariableTarget::Collection { collection_id: id }).unwrap()[0]
+                    .value,
+                "latest"
+            );
+        }
+    }
+}
+
+#[test]
+fn deleting_on_unlink_refuses_a_changed_target_and_preserves_files_on_database_failure() {
+    let root = Scratch::new();
+    let other = Scratch::new();
+    let mut db = test_connection();
+    let id = connect(&mut db, &root.0, true, None).unwrap().collection_id;
+    connect(&mut db, &other.0, true, None).unwrap();
+    let path = root_string(&root.0).unwrap();
+    assert!(unlink(&mut db, &id, Some(root_string(&other.0).unwrap())).is_err());
+    let manifest = root.0.join(".conductor/collection.json");
+    let bytes = fs::read(&manifest).unwrap();
+    fs::copy(other.0.join(".conductor/collection.json"), &manifest).unwrap();
+    assert!(unlink(&mut db, &id, Some(path)).is_err());
+    assert!(linked(&db, &id).unwrap());
+    assert!(manifest.exists());
+    fs::write(&manifest, &bytes).unwrap();
+    db.execute_batch("CREATE TRIGGER fail_unlink BEFORE DELETE ON repository_links BEGIN SELECT RAISE(ABORT,'disk full'); END;").unwrap();
+    let error = unlink(&mut db, &id, Some(path)).err().unwrap();
+    assert!(error.to_string().contains("disk full"));
+    assert!(linked(&db, &id).unwrap());
+    assert_eq!(fs::read(manifest).unwrap(), bytes);
 }
