@@ -13,6 +13,7 @@ import { openSettings } from "@/features/shell/openSettings";
 import { collectionLabel } from "./storageLocation";
 import { GitBranch, Import, Plus, RefreshCw } from "lucide-react";
 import { api } from "@/lib/tauri";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -306,9 +307,11 @@ export function CollectionSidebar() {
 
   return (
     <aside className="flex h-full min-h-0 flex-col bg-card">
-      <div className="space-y-2 border-b px-3 pt-2 pb-[7px]">
+      <div className="space-y-1 border-b px-3 pt-1 pb-2">
         <div className="-mr-1 flex h-7 items-center">
-          <div className="mr-auto text-sm font-semibold">Collections</div>
+          <div className="mr-auto text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+            Collections
+          </div>
           {collections.length > 0 && (
             <>
               <Button
@@ -397,7 +400,8 @@ export function CollectionSidebar() {
             <SelectTrigger
               aria-label="Active collection"
               title={activeCollection?.name}
-              className="w-full min-w-0 bg-secondary text-sm"
+              size="sm"
+              className="w-full min-w-0 bg-secondary text-sm font-medium"
             >
               <SelectValue placeholder="No collection" />
             </SelectTrigger>
@@ -493,7 +497,10 @@ export function CollectionSidebar() {
 
       <div
         ref={scrollRef}
-        className="app-scroll min-h-0 flex-1 overflow-auto p-2"
+        className={cn(
+          "app-scroll min-h-0 flex-1 overflow-auto",
+          tree.length ? "py-1" : "p-2",
+        )}
         onScroll={(event) => {
           scrollTopRef.current = event.currentTarget.scrollTop;
           syncVisibleRows();

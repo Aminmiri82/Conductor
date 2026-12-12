@@ -36,7 +36,7 @@ export function AppTopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
   );
 
   return (
-    <div className="flex h-11 shrink-0 items-center gap-2 border-b bg-card px-2">
+    <div className="flex h-10 shrink-0 items-center gap-2 border-b bg-card px-2">
       <div className="flex min-w-0 items-center gap-2">
         <Button
           variant="ghost"
@@ -49,8 +49,7 @@ export function AppTopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
         >
           {sidebarVisible ? <PanelLeftClose /> : <PanelLeftOpen />}
         </Button>
-        {/* The theme's CSS sets the font; these two variables set the casing. */}
-        <div className="truncate text-sm font-semibold tracking-[var(--app-brand-tracking)] [text-transform:var(--app-tab-transform)]">
+        <div className="truncate text-xs font-semibold tracking-[var(--app-brand-tracking)] [text-transform:var(--app-brand-transform)]">
           Conductor
         </div>
       </div>
@@ -71,7 +70,7 @@ export function AppTopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
         <SelectTrigger
           aria-label="Active environment"
           size="sm"
-          className="w-52 min-w-0 bg-secondary text-sm"
+          className="w-fit max-w-52 min-w-0 border-transparent text-xs text-muted-foreground hover:text-foreground dark:bg-transparent"
         >
           <SelectValue />
         </SelectTrigger>

@@ -202,7 +202,7 @@ function UrlBarSection({
   }
 
   return (
-    <div className="@container relative z-10 shrink-0 px-4 pt-3 pb-1">
+    <div className="@container relative z-10 shrink-0 px-4 pt-2 pb-1">
       <RequestUrlBar
         request={{ name, method, url }}
         sending={sending}
@@ -320,7 +320,7 @@ function ParamsEditor({ requestId }: { requestId: string }) {
 
   return (
     <ScrollArea className="h-full">
-      <div className="flex flex-col gap-3 px-4 py-3">
+      <div className="flex flex-col gap-2 px-4 py-2">
         <ParameterSection
           title="Path parameters"
           rows={pathParams}
@@ -414,11 +414,13 @@ function ResponsePane({ requestId }: { requestId: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex min-h-10 shrink-0 items-center gap-3 border-b bg-card px-4 py-1">
-        <h3 className="text-sm font-medium">Response</h3>
+      <div className="flex min-h-9 shrink-0 items-center gap-3 border-b bg-card px-4 py-1">
+        <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+          Response
+        </h3>
         {response ? (
           <>
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
+            <div className="app-mono flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
               <span className={statusClass(response.statusCode)}>
                 {response.statusCode}
               </span>
@@ -529,7 +531,7 @@ function ParameterSection({
   }
   return (
     <section>
-      <h3 className="mb-1.5 text-sm font-medium">{title}</h3>
+      <h3 className="mb-1.5 text-xs font-semibold">{title}</h3>
       <KeyValueTable
         rows={rows}
         onChange={onChange}

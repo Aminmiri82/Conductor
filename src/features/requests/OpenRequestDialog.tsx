@@ -66,7 +66,7 @@ export function OpenRequestDialog({
                 }}
               >
                 <span
-                  className="method-badge app-mono w-14 shrink-0 leading-5 text-center text-[11px] font-semibold"
+                  className="method-label app-mono w-14 shrink-0 px-0.5 leading-5 text-left text-[11px] font-semibold"
                   data-method={request.method}
                 >
                   {request.method}

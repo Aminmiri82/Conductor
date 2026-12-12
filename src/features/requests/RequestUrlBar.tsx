@@ -1,12 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  AlertTriangle,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  Save,
-  SendHorizontal,
-} from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -126,12 +119,11 @@ export function RequestUrlBar({
       </Button>
       <div className="ml-2 flex">
         <Button
-          className="w-22 rounded-r-none px-2 text-sm font-semibold hover:bg-primary/90"
+          className="w-18 rounded-r-none px-2 text-sm font-semibold hover:bg-primary/90"
           onClick={onSend}
           disabled={sending || executionBlocked}
           title="Send request (⌘↵)"
         >
-          {!sending && <SendHorizontal className="size-4" />}
           {sending ? "Sending" : "Send"}
         </Button>
         <SendMenu onCopyCurl={onCopyCurl} executionBlocked={executionBlocked} />
@@ -350,23 +342,19 @@ function VariableChip({
 }) {
   return (
     <span
-      className="group/var mx-0.5 inline-flex items-center gap-1 border px-1.5 py-0.5 font-medium"
+      className="group/var mr-0.5 inline-flex items-center gap-1 border px-1 font-medium"
       style={{
         borderRadius: "var(--app-radius)",
         borderColor: unresolved
           ? "rgb(252 211 77 / 0.45)"
-          : "color-mix(in oklab, var(--app-accent) 38%, transparent)",
+          : "color-mix(in oklab, var(--app-accent) 24%, transparent)",
         background: unresolved
           ? "rgb(252 211 77 / 0.1)"
-          : "color-mix(in oklab, var(--app-accent) 14%, transparent)",
+          : "color-mix(in oklab, var(--app-accent) 9%, transparent)",
         color: unresolved ? "#fcd34d" : "var(--app-accent)",
       }}
     >
-      {unresolved ? (
-        <AlertTriangle className="size-3" />
-      ) : (
-        <CheckCircle2 className="size-3" />
-      )}
+      {unresolved && <AlertTriangle className="size-3" />}
       {name}
       <VariableTooltip
         name={name}

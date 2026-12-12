@@ -92,7 +92,7 @@ export function AppearancePane() {
             onClick={() => setWorkspacePreference("accentColor", item.id)}
           >
             <span
-              className="grid size-8 place-items-center rounded-lg text-primary-foreground outline-offset-2 group-hover:outline group-hover:outline-muted-foreground group-aria-pressed:outline group-aria-pressed:outline-primary"
+              className="grid h-6 w-12 place-items-center rounded-sm text-primary-foreground outline-offset-2 group-hover:outline group-hover:outline-muted-foreground group-aria-pressed:outline group-aria-pressed:outline-primary"
               style={{ background: item.id }}
             >
               {accent === item.id && <Check className="size-4" />}
