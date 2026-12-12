@@ -69,6 +69,29 @@ fn method(name: &str, cx: &App) -> Div {
         .text_color(rgb(color))
         .child(name.to_owned())
 }
+// Reuse the sidebar layout when only the active editor or viewer changes.
+// Workspace notifications still invalidate the selection, rows and counts.
+pub(super) struct Sidebar(WeakEntity<Workspace>);
+impl Sidebar {
+    pub(super) fn new(cx: &mut Context<Workspace>) -> Entity<Self> {
+        let workspace = cx.entity();
+        cx.new(|cx| {
+            cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
+            Self(workspace.downgrade())
+        })
+    }
+}
+impl Render for Sidebar {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0
+            .update(cx, |workspace, cx| workspace.sidebar_view(cx))
+            .unwrap_or_else(|_| div())
+    }
+}
+fn cached<V: Render>(view: &Entity<V>) -> AnyView {
+    AnyView::from(view.clone()).cached(StyleRefinement::default().size_full())
+}
+
 impl Workspace {
     fn sidebar_view(&self, cx: &mut Context<Self>) -> Div {
         let name = self
@@ -276,7 +299,7 @@ impl Workspace {
                 .into_any_element();
         };
         let response = if let Some(viewer) = &self.viewer {
-            viewer.clone().into_any_element()
+            cached(viewer).into_any_element()
         } else {
             v_flex()
                 .size_full()
@@ -292,7 +315,7 @@ impl Workspace {
         };
         let editor = resizable_panel()
             .size_range(px(182.)..px(2000.))
-            .child(t.editor.clone());
+            .child(cached(&t.editor));
         let viewer = resizable_panel()
             .size_range(px(110.)..px(2000.))
             .child(response);
@@ -767,7 +790,7 @@ impl Render for Workspace {
                     resizable_panel()
                         .size(px(246.))
                         .size_range(px(200.)..px(540.))
-                        .child(self.sidebar_view(cx)),
+                        .child(cached(&self.sidebar_view)),
                 )
                 .child(resizable_panel().child(self.main_view(cx)))
                 .into_any_element()

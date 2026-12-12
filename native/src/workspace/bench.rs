@@ -11,6 +11,7 @@ use std::time::Instant;
 struct Bench {
     startup_ms: Option<Result<f64>>,
     frame: Option<Sender<Frame>>,
+    painted: bool,
     step: Option<Step>,
     step_result: Option<Value>,
     typing: Option<Result<Value>>,
@@ -46,11 +47,10 @@ pub(super) fn probe(loaded: bool) -> impl IntoElement {
         |_, _, _| (),
         move |_, _, window, cx| {
             let bench = cx.global_mut::<Bench>();
+            bench.painted = true;
             let startup = loaded && bench.startup_ms.is_none();
-            let frame = bench.frame.take();
-            let tick = bench.step.as_ref().map(|step| step.last);
             let finishing = bench.step.as_ref().is_some_and(|s| s.finishing);
-            if !startup && frame.is_none() && !finishing {
+            if !startup && !finishing {
                 return;
             }
             // Foreground tasks run after the draw/present callback returns.
@@ -58,12 +58,6 @@ pub(super) fn probe(loaded: bool) -> impl IntoElement {
             window
                 .spawn(cx, async move |cx| {
                     let now = Instant::now();
-                    if let Some(frame) = frame {
-                        let _ = frame.try_send(Frame {
-                            tick: tick.unwrap_or(now),
-                            submitted: now,
-                        });
-                    }
                     let _ = cx.update(|_, cx| {
                         let bench = cx.global_mut::<Bench>();
                         if startup && bench.startup_ms.is_none() {
@@ -89,8 +83,26 @@ pub(super) fn probe(loaded: bool) -> impl IntoElement {
 
 fn track_frames(w: &Window) {
     w.on_next_frame(|w, cx| {
+        let tick = Instant::now();
+        // A scene can be drawn before the display tick. Only acknowledge
+        // input after GPUI's presentation callback returns, even on a tick
+        // which reuses a prepared scene and never calls paint.
+        if let Some(frame) = cx.global_mut::<Bench>().frame.take() {
+            w.spawn(cx, async move |cx| {
+                let submitted = Instant::now();
+                let _ = cx.update(|_, cx| {
+                    let bench = cx.global_mut::<Bench>();
+                    if bench.painted {
+                        let _ = frame.try_send(Frame { tick, submitted });
+                    } else {
+                        bench.frame = Some(frame);
+                    }
+                });
+            })
+            .detach();
+        }
         if let Some(step) = &mut cx.global_mut::<Bench>().step {
-            step.tick(Instant::now());
+            step.tick(tick);
             track_frames(w);
         }
     });
@@ -156,7 +168,9 @@ async fn type_text(
     // The input handler is installed during paint.
     let (send, ready) = async_channel::bounded(1);
     cx.update(|w, cx| {
-        cx.global_mut::<Bench>().frame = Some(send);
+        let bench = cx.global_mut::<Bench>();
+        bench.frame = Some(send);
+        bench.painted = false;
         w.refresh();
     })?;
     ready.recv().await?;
@@ -176,7 +190,9 @@ async fn type_text(
                 key_char: Some(ch.to_string()),
                 ..Default::default()
             };
-            cx.global_mut::<Bench>().frame = Some(send);
+            let bench = cx.global_mut::<Bench>();
+            bench.frame = Some(send);
+            bench.painted = false;
             let start = Instant::now();
             ensure!(
                 w.dispatch_keystroke(key, cx),
@@ -186,8 +202,8 @@ async fn type_text(
         })??;
         let dispatched = Instant::now();
         let frame = drawn.recv().await?;
-        // GPUI calls on_next_frame before drawing, so time spent waiting on
-        // the display link can be separated from handling and rendering.
+        // GPUI calls on_next_frame before drawing, so the interval to the tick
+        // includes any scene preparation done between input and presentation.
         let tick = frame.tick.max(dispatched);
         dispatch.push(ms(dispatched.duration_since(started)));
         wait.push(ms(tick.duration_since(dispatched)));

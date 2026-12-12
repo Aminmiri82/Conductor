@@ -49,5 +49,9 @@ tokio = { version = "1.52.2", features = ["net"] }
 [profile.dev]
 debug = 0
 
+# Keep unwind support for background jobs. Use whole-program optimization
+# to remove unreachable platform and widget code from release builds.
 [profile.release]
+lto = true
+codegen-units = 1
 strip = "symbols"

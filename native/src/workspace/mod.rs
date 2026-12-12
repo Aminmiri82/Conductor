@@ -70,9 +70,12 @@ pub struct Workspace {
     expanded: HashSet<String>,
     folder: Option<String>,
     sidebar: bool,
+    sidebar_view: Entity<render::Sidebar>,
     panel: navigation::Panel,
     message: Option<String>,
     prompt: Option<Entity<InputState>>,
+    #[cfg(target_os = "macos")]
+    preparing: std::rc::Rc<std::cell::Cell<bool>>,
     preview: Option<Task<()>>,
     loaded: bool,
     load: u64,
@@ -135,9 +138,12 @@ impl Workspace {
             expanded: HashSet::new(),
             folder: None,
             sidebar: true,
+            sidebar_view: render::Sidebar::new(cx),
             panel: Default::default(),
             message: None,
             prompt: None,
+            #[cfg(target_os = "macos")]
+            preparing: Default::default(),
             preview: None,
             loaded: false,
             load: 0,
@@ -258,6 +264,8 @@ impl Workspace {
                         cx.notify()
                     }
                     if Some(i) == this.active {
+                        #[cfg(target_os = "macos")]
+                        this.prepare_edit(w, cx);
                         this.resolve(cx)
                     }
                 }
@@ -337,6 +345,27 @@ impl Workspace {
         }
         cx.notify();
     }
+    // On macOS GPUI presents a prepared scene at the next display tick.
+    // Start layout after input events have flushed, while the CPU is awake.
+    // Coalesce bursts and let the normal frame loop pick up later edits.
+    #[cfg(target_os = "macos")]
+    fn prepare_edit(&self, w: &Window, cx: &mut App) {
+        if !w.is_window_active() || self.preparing.replace(true) {
+            return;
+        }
+        let pending = self.preparing.clone();
+        let reset = pending.clone();
+        w.on_next_frame(move |_, _| reset.set(false));
+        w.spawn(cx, async move |cx| {
+            let _ = cx.update(|w, cx| {
+                if pending.get() && w.is_window_active() {
+                    w.draw(cx).clear();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn clear_previews(&mut self, cx: &mut Context<Self>) {
         self.preview = None;
         for t in &self.tabs {

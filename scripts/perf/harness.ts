@@ -603,7 +603,7 @@ function report({ median: metrics, runs }: Result, scenarios: LoadedScenario[]) 
       console.log("\nKeystroke phases in ms, median / p95 (independent percentiles)");
       console.log(
         textTable(
-          ["step", "dispatch", "frame wait", "draw & submit"],
+          ["step", "dispatch", "to display tick", "tick to submit"],
           keys.map((step) => [
             step,
             ...["dispatch", "frame-wait", "submit"].map((phase) =>
