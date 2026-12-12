@@ -49,8 +49,9 @@ export function NewCollectionDialog({
             autoFocus
             value={name}
             onChange={(event) => setName(event.target.value)}
+            aria-label="Collection name"
             placeholder="Collection name"
-            className="h-8 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs"
+            className="bg-secondary"
           />
           <DialogFooter className="border-[var(--app-line)] bg-transparent">
             <Button type="button" variant="ghost" size="sm" onClick={close}>

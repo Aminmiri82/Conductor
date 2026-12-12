@@ -99,23 +99,27 @@ export function AboutPane({
     <div>
       <SectionTitle
         title="Conductor"
-        sub="API workspace for collections and requests."
+        sub={version ? `Version ${version}` : "Loading version…"}
       />
-      <div className="app-mono text-xs leading-6 text-[var(--app-dim)]">
-        Version {version}
-      </div>
-      <div className="mt-5 flex items-center gap-3">
-        <Button disabled={busy} onClick={() => void checkForUpdates()}>
-          {busy && !availableVersion ? "Checking..." : "Check for updates"}
+      <div className="flex flex-wrap items-center gap-2 border-t pt-4">
+        <Button
+          variant={availableVersion ? "outline" : "default"}
+          disabled={busy}
+          onClick={() => void checkForUpdates()}
+        >
+          {busy && !availableVersion ? "Checking…" : "Check for updates"}
         </Button>
         {availableVersion ? (
           <Button disabled={busy} onClick={() => void installUpdate()}>
-            {busy ? "Installing..." : "Install and restart"}
+            {busy ? "Installing…" : "Install and restart"}
           </Button>
         ) : null}
       </div>
       {message ? (
-        <p className="mt-3 text-xs text-[var(--app-dim)]" role="status">
+        <p
+          className="mt-3 select-text wrap-anywhere text-xs leading-5 text-muted-foreground"
+          role="status"
+        >
           {message}
         </p>
       ) : null}

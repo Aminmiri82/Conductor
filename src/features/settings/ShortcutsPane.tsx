@@ -46,30 +46,22 @@ export function ShortcutsPane() {
 
   return (
     <div>
-      <SectionTitle title="Keyboard Shortcuts" sub="Core app shortcuts." />
-      {groups.map((group) => (
-        <div key={group.title} className="mb-5">
-          <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.09em] text-[var(--app-dim)]">
-            {group.title}
-          </div>
-          <div
-            className="overflow-hidden border"
-            style={{
-              borderColor: "var(--app-line)",
-              borderRadius: "var(--app-radius-lg)",
-            }}
-          >
+      <SectionTitle title="Keyboard shortcuts" />
+      <div className="grid gap-x-8 gap-y-4 min-[50rem]:grid-cols-2">
+        {groups.map((group) => (
+          <section key={group.title}>
+            <h3 className="mb-1 text-sm font-semibold">{group.title}</h3>
             {group.rows.map(([label, keys]) => (
               <div
                 key={label}
-                className="flex h-10 items-center border-b border-[var(--app-line)] px-3 last:border-b-0"
+                className="flex min-h-7 items-center gap-3 border-b py-1 last:border-b-0"
               >
                 <div className="flex-1 text-sm">{label}</div>
                 <div className="flex gap-1">
                   {keys.map((key) => (
                     <kbd
                       key={key}
-                      className="app-mono min-w-6 rounded border border-[var(--app-line)] bg-[var(--app-panel-2)] px-1.5 py-0.5 text-center text-[11px] text-[var(--app-text)]"
+                      className="app-mono grid h-5 min-w-5 place-items-center rounded-md border bg-muted px-1 text-xs"
                     >
                       {key}
                     </kbd>
@@ -77,9 +69,9 @@ export function ShortcutsPane() {
                 </div>
               </div>
             ))}
-          </div>
-        </div>
-      ))}
+          </section>
+        ))}
+      </div>
     </div>
   );
 }

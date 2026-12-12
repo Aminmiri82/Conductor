@@ -49,8 +49,6 @@ import {
   drawerAction,
   EditableTitle,
   ListDrawer,
-  panelFrame as frame,
-  panelLabel as label,
   SectionTitle,
 } from "./SettingsParts";
 
@@ -237,14 +235,7 @@ export function CollectionsPane() {
 
   return (
     <div>
-      <SectionTitle
-        title="Collections"
-        sub={
-          collections.length
-            ? `${plural(collections.length, "collection")}.`
-            : undefined
-        }
-      />
+      <SectionTitle title="Collections" />
       {fileStatus ? (
         <div
           className={cn(
@@ -267,7 +258,7 @@ export function CollectionsPane() {
         >
           {collections.length > 1 ? (
             <ListDrawer
-              title="All"
+              title={`All (${collections.length})`}
               items={collections.map((collection) => ({
                 id: collection.id,
                 name: collectionLabel(collection, collections),
@@ -290,7 +281,7 @@ export function CollectionsPane() {
                   aria-label="Import collection"
                   onClick={() => void importAndSelect()}
                 >
-                  <Upload className="size-3.5" />
+                  <Upload className="size-4" />
                 </Button>
               }
             />
@@ -323,32 +314,26 @@ export function CollectionsPane() {
           />
         </div>
       ) : (
-        <div
-          className="flex flex-col items-center border border-dashed border-[var(--app-line)] px-6 py-10 text-center"
-          style={{ borderRadius: "var(--app-radius-lg)" }}
-        >
+        <div className="flex flex-col items-center border-t px-4 py-12 text-center">
           <Library className="size-5 text-[var(--app-dim)]" />
           <div className="mt-3 text-sm font-medium">No collections yet</div>
           <div className="mt-1 text-xs text-[var(--app-dim)]">
-            Create one, or import a Postman collection.
+            Create a collection or import one from Postman.
           </div>
-          <div className="mt-4 flex gap-2">
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
             <Button
-              variant="ghost"
-              className="h-8 gap-1.5 border border-[var(--app-line)] px-2.5 text-xs text-[var(--app-dim)]"
               title="New collection (⌘N)"
               onClick={() => void createAndRename()}
             >
-              <Plus className="size-3.5" />
+              <Plus className="size-4" />
               New collection
             </Button>
             <Button
-              variant="ghost"
-              className="h-8 gap-1.5 border border-[var(--app-line)] px-2.5 text-xs text-[var(--app-dim)]"
+              variant="outline"
               title="Import Postman collection (⌘I)"
               onClick={() => void importAndSelect()}
             >
-              <Upload className="size-3.5" />
+              <Upload className="size-4" />
               Import
             </Button>
           </div>
@@ -469,7 +454,7 @@ function CollectionDetail({
 
   return (
     <div className="@container min-w-0">
-      <div className="mb-3 -ml-2 flex min-h-8 flex-wrap items-center gap-2.5">
+      <div className="mb-3 -ml-2 flex min-h-8 flex-wrap items-center gap-2">
         <EditableTitle
           name={collection.name}
           label="Collection name"
@@ -481,35 +466,35 @@ function CollectionDetail({
           <Button
             variant="ghost"
             size="icon"
-            className="size-7 shrink-0 border border-[var(--app-line)] text-[var(--app-dim)] hover:text-[var(--app-text)]"
+            className="size-7 shrink-0 border border-input text-foreground/85 hover:text-[var(--app-text)]"
             title="Import Postman collection (⌘I)"
             aria-label="Import collection"
             onClick={onImport}
           >
-            <Upload className="size-3.5" />
+            <Upload className="size-4" />
           </Button>
         )}
         {renaming || !onCreate ? null : (
           <Button
             variant="ghost"
             size="icon"
-            className="size-7 shrink-0 border border-[var(--app-line)] text-[var(--app-dim)] hover:text-[var(--app-text)]"
+            className="size-7 shrink-0 border border-input text-foreground/85 hover:text-[var(--app-text)]"
             title="New collection (⌘N)"
             aria-label="New collection"
             onClick={onCreate}
           >
-            <Plus className="size-3.5" />
+            <Plus className="size-4" />
           </Button>
         )}
         {renaming ? null : (
           <div className="flex shrink-0">
             <Button
               variant="ghost"
-              className="h-7 gap-1.5 rounded-r-none border border-[var(--app-line)] px-2 text-xs text-[var(--app-dim)] hover:text-[var(--app-text)]"
+              className="h-7 gap-1.5 rounded-r-none border border-input px-2 text-xs text-foreground/85 hover:text-[var(--app-text)]"
               title="Export as a Postman collection (⌘E)"
               onClick={() => onExport(false)}
             >
-              <Download className="size-3.5" />
+              <Download className="size-4" />
               Export
             </Button>
             <DropdownMenu>
@@ -521,7 +506,7 @@ function CollectionDetail({
                   title="Export options"
                   aria-label="Export options"
                 >
-                  <ChevronDown className="size-3.5" />
+                  <ChevronDown className="size-4" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-64">
@@ -562,7 +547,7 @@ function CollectionDetail({
         {renaming ? null : (
           <Button
             variant="ghost"
-            className="h-7 shrink-0 gap-1.5 border border-[var(--app-line)] px-2 text-xs text-[var(--app-dim)] hover:bg-destructive/10 hover:text-destructive"
+            className="h-7 shrink-0 gap-1.5 border border-input px-2 text-xs text-foreground/85 hover:bg-destructive/10 hover:text-destructive"
             title={
               repository
                 ? "Remove from this device (⌘⌫)"
@@ -571,17 +556,14 @@ function CollectionDetail({
             onClick={onAskDelete}
             aria-expanded={confirmingDelete}
           >
-            <Trash2 className="size-3.5" />
+            <Trash2 className="size-4" />
             {repository ? "Remove from this device" : "Delete"}
           </Button>
         )}
       </div>
 
-      <section
-        aria-label="Storage"
-        className="mb-4 border-y border-[var(--app-line)] py-3 text-xs"
-      >
-        <h3 className="font-medium">
+      <section aria-label="Storage" className="border-t py-4 text-xs">
+        <h3 className="text-sm font-medium">
           {repository ? "Storage · Repository" : "Storage"}
         </h3>
         <p className="mt-1 select-text wrap-anywhere text-[var(--app-dim)]">
@@ -712,7 +694,7 @@ function CollectionDetail({
           <div className="mt-2.5 flex justify-end gap-2">
             <Button
               variant="ghost"
-              className="h-7 border border-[var(--app-line)] px-2.5 text-xs text-[var(--app-dim)]"
+              className="h-7 border border-input px-2.5 text-xs text-foreground/85"
               onClick={onCancelDelete}
             >
               Cancel
@@ -729,22 +711,19 @@ function CollectionDetail({
         </div>
       ) : null}
 
-      <div className="mb-3 grid grid-cols-2 gap-2 @[34rem]:grid-cols-4">
-        <Tile value={stats?.requestCount} label="Requests" />
-        <Tile value={stats?.folderCount} label="Folders" />
-        <Tile value={stats?.environmentCount} label="Environments" />
+      <div className="grid grid-cols-2 gap-y-3 border-y py-3 @[30rem]:grid-cols-4">
+        <Count value={stats?.requestCount} label="Requests" />
+        <Count value={stats?.folderCount} label="Folders" />
+        <Count value={stats?.environmentCount} label="Environments" />
         <button
           aria-label={`Edit collection variables for ${collection.name}`}
-          className="relative text-left hover:text-[var(--app-accent)]"
+          className="relative rounded-md pr-5 text-left hover:bg-muted hover:text-primary"
           onClick={() =>
             openSettings({ tab: "variables", target: collectionTarget })
           }
         >
-          <Tile
-            value={profile?.collectionVariableCount}
-            label="Collection vars"
-          />
-          <ChevronRight className="absolute top-1/2 right-2 size-3.5 -translate-y-1/2" />
+          <Count value={profile?.collectionVariableCount} label="Variables" />
+          <ChevronRight className="absolute top-1/2 right-2 size-4 -translate-y-1/2" />
         </button>
       </div>
 
@@ -756,7 +735,7 @@ function CollectionDetail({
             </Section>
           ) : null}
           {profile.environments.length || profile.collectionVariableCount ? (
-            <Section title="Environments" aside="variables">
+            <Section title="Environments" aside="Variables">
               {profile.environments.map((environment) => (
                 <VariableLink
                   key={environment.id}
@@ -809,15 +788,8 @@ function CollectionDetail({
           </Section>
         </>
       ) : (
-        <div
-          className={cn(
-            "px-3 py-6 text-center text-xs text-[var(--app-dim)]",
-            frame,
-          )}
-          style={{ borderRadius: "var(--app-radius-lg)" }}
-          role="status"
-        >
-          Crunching some numbers for ya…
+        <div className="py-6 text-xs text-muted-foreground" role="status">
+          Loading collection details…
         </div>
       )}
     </div>
@@ -828,14 +800,14 @@ function ExportOption({ title, detail }: { title: string; detail: string }) {
   return (
     <span className="min-w-0">
       <span className="block text-xs">{title}</span>
-      <span className="block whitespace-normal text-[11px] text-[var(--app-dim)]">
+      <span className="block whitespace-normal text-xs text-[var(--app-dim)]">
         {detail}
       </span>
     </span>
   );
 }
 
-function Tile({
+function Count({
   value,
   label: text,
 }: {
@@ -843,15 +815,10 @@ function Tile({
   label: string;
 }) {
   return (
-    <div
-      className={cn("px-2.5 py-2", frame)}
-      style={{ borderRadius: "var(--app-radius-lg)" }}
-    >
+    <div>
       {/* Holds the height while the counts load. */}
-      <div className="app-mono text-xl leading-none font-semibold">
-        {value ?? "–"}
-      </div>
-      <div className={cn("mt-1.5 truncate", label)}>{text}</div>
+      <div className="text-base font-semibold tabular-nums">{value ?? "–"}</div>
+      <div className="truncate text-xs text-muted-foreground">{text}</div>
     </div>
   );
 }
@@ -866,13 +833,12 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <div
-      className={cn("mb-2 px-3 pt-2.5 pb-2", frame)}
-      style={{ borderRadius: "var(--app-radius-lg)" }}
-    >
-      <div className={cn("mb-2 flex justify-between", label)}>
-        <span>{title}</span>
-        {aside ? <span className="font-normal">{aside}</span> : null}
+    <div className="border-b py-4 last:border-b-0">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 className="text-sm font-medium">{title}</h3>
+        {aside ? (
+          <span className="text-xs text-muted-foreground">{aside}</span>
+        ) : null}
       </div>
       {children}
     </div>
@@ -890,24 +856,25 @@ function VariableLink({
 }) {
   return (
     <button
-      className="flex h-7 w-full items-center gap-2 text-left text-xs hover:text-[var(--app-accent)]"
+      className="flex h-8 w-full items-center gap-2 rounded-md text-left text-sm hover:bg-muted hover:text-primary"
       title={`Edit ${name} variables`}
       onClick={() => openSettings({ tab: "variables", target })}
     >
       <span className="min-w-0 flex-1 truncate">{name}</span>
-      <span className="app-mono text-[11px] text-[var(--app-dim)]">
-        {count}
-      </span>
-      <ChevronRight className="size-3.5 text-[var(--app-dim)]" />
+      <span className="app-mono text-xs text-[var(--app-dim)]">{count}</span>
+      <ChevronRight className="size-4 text-[var(--app-dim)]" />
     </button>
   );
 }
 
 function Fact({ label: text, value }: { label: string; value: string | null }) {
   return (
-    <div className="flex h-6 items-center justify-between gap-3 border-b border-[var(--app-line)] last:border-b-0">
+    <div className="flex h-7 items-center justify-between gap-3">
       <dt className="shrink-0 text-[var(--app-dim)]">{text}</dt>
-      <dd className="app-mono min-w-0 truncate text-[var(--app-text)]">
+      <dd
+        title={value ?? undefined}
+        className="app-mono min-w-0 truncate text-foreground"
+      >
         {value ?? "–"}
       </dd>
     </div>
@@ -936,7 +903,7 @@ function MethodMix({
           />
         ))}
       </div>
-      <div className="app-mono flex flex-wrap gap-x-3.5 gap-y-1 text-[11px] text-[var(--app-dim)]">
+      <div className="app-mono flex flex-wrap gap-x-3.5 gap-y-1 text-xs text-[var(--app-dim)]">
         {methods.map((entry) => (
           <span key={entry.method} className="inline-flex items-center gap-1.5">
             <span

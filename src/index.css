@@ -6,6 +6,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
   --font-heading: var(--font-sans);
   --font-sans: "Geist Variable", sans-serif;
   --color-ring: var(--ring);
@@ -41,7 +43,7 @@
   --app-bg: #121016;
   --app-panel: #16131c;
   --app-panel-2: #1c1822;
-  --app-line: rgb(255 255 255 / 0.06);
+  --app-line: rgb(255 255 255 / 0.085);
   --app-text: #e8e8ea;
   --app-dim: #9b9ba2;
   --app-accent: #a78bfa;
@@ -82,7 +84,7 @@
   --accent-foreground: var(--app-text);
   --destructive: #ff6b6b;
   --border: var(--app-line);
-  --input: var(--app-line);
+  --input: color-mix(in oklab, var(--foreground) 15%, transparent);
   --ring: var(--app-accent);
   --radius: var(--app-radius-lg);
 }
@@ -93,7 +95,7 @@
   --app-panel-2: #0f1622;
   --app-line: rgb(255 255 255 / 0.07);
   --app-text: #dee3eb;
-  --app-dim: #7e8595;
+  --app-dim: #929bad;
   --app-accent: #ffb454;
   --app-accent-fg: #1a1208;
   --app-get: #7fcfff;
@@ -201,6 +203,7 @@
     @apply border-border outline-ring/50;
   }
   body {
+    color-scheme: dark;
     @apply bg-background text-foreground antialiased;
     margin: 0;
     overflow: hidden;
@@ -218,6 +221,10 @@
   textarea,
   select {
     font: inherit;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
   }
   ::selection {
     background: color-mix(in oklab, var(--primary) 35%, transparent);
@@ -237,6 +244,10 @@
   .app-scroll::-webkit-scrollbar-thumb {
     background: rgb(255 255 255 / 0.1);
     border-radius: 4px;
+  }
+
+  .app-scroll::-webkit-scrollbar-thumb:hover {
+    background: rgb(255 255 255 / 0.24);
   }
 
   .app-scroll::-webkit-scrollbar-track {

@@ -7,7 +7,7 @@ const editorTheme = EditorView.theme({
   "&": { height: "100%", background: "transparent" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "inherit", lineHeight: "inherit" },
-  ".cm-content": { padding: "12px", caretColor: "var(--app-accent)" },
+  ".cm-content": { padding: "12px 16px", caretColor: "var(--app-accent)" },
   ".cm-line": { padding: "0" },
   ".cm-cursor": { borderLeftColor: "var(--app-accent)" },
 });
@@ -54,6 +54,7 @@ export function RawBodyEditor({
             autocorrect: "off",
             autocapitalize: "off",
             "data-body-editor": "",
+            "aria-label": "Request body",
           }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
@@ -72,7 +73,7 @@ export function RawBodyEditor({
   return (
     <div
       ref={containerRef}
-      className="min-h-0 flex-1 font-mono text-xs leading-5"
+      className="app-mono min-h-0 flex-1 text-xs leading-5"
     />
   );
 }

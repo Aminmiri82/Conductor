@@ -36,8 +36,10 @@ export function AuthEditor({
 
   return (
     <div className="max-w-2xl space-y-3">
-      <div className="grid grid-cols-[140px_minmax(0,1fr)] items-center gap-3">
-        <label className="text-xs text-muted-foreground">Type</label>
+      <div className="grid grid-cols-[104px_minmax(0,1fr)] items-center gap-3">
+        <label htmlFor="auth-type" className="text-sm text-muted-foreground">
+          Type
+        </label>
         <Select
           value={selectedType}
           onValueChange={(value) => {
@@ -46,7 +48,7 @@ export function AuthEditor({
             else if (choice) onChange(switchAuthType(auth, choice));
           }}
         >
-          <SelectTrigger className="h-8 border-border/70 bg-background/40 text-xs">
+          <SelectTrigger id="auth-type" className="w-full max-w-56">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -59,7 +61,7 @@ export function AuthEditor({
         </Select>
       </div>
       {selectedType === "inherit" ? (
-        <div className="rounded-md border border-border/70 bg-background/30 p-3 text-xs text-muted-foreground">
+        <div className="pl-[116px] text-xs text-muted-foreground">
           {inheritedAuth ? (
             <>
               Inherited{" "}
@@ -71,10 +73,13 @@ export function AuthEditor({
         </div>
       ) : null}
       {auth?.authType === "bearer" ? (
-        <div className="grid grid-cols-[140px_minmax(0,1fr)] items-center gap-3">
-          <label className="text-xs text-muted-foreground">Token</label>
+        <div className="grid grid-cols-[104px_minmax(0,1fr)] items-center gap-3">
+          <label htmlFor="auth-token" className="text-sm text-muted-foreground">
+            Token
+          </label>
           <Input
-            className="h-8 border-border/70 bg-background/40 font-mono text-xs"
+            id="auth-token"
+            className="app-mono text-xs"
             value={auth.token ?? ""}
             placeholder="{{accessToken}}"
             onChange={(event) =>
@@ -85,20 +90,32 @@ export function AuthEditor({
       ) : null}
       {auth?.authType === "basic" ? (
         <>
-          <div className="grid grid-cols-[140px_minmax(0,1fr)] items-center gap-3">
-            <label className="text-xs text-muted-foreground">Username</label>
+          <div className="grid grid-cols-[104px_minmax(0,1fr)] items-center gap-3">
+            <label
+              htmlFor="auth-username"
+              className="text-sm text-muted-foreground"
+            >
+              Username
+            </label>
             <Input
-              className="h-8 border-border/70 bg-background/40 font-mono text-xs"
+              id="auth-username"
+              className="app-mono text-xs"
               value={auth.username ?? ""}
               onChange={(event) =>
                 onChange({ ...auth, username: event.target.value })
               }
             />
           </div>
-          <div className="grid grid-cols-[140px_minmax(0,1fr)] items-center gap-3">
-            <label className="text-xs text-muted-foreground">Password</label>
+          <div className="grid grid-cols-[104px_minmax(0,1fr)] items-center gap-3">
+            <label
+              htmlFor="auth-password"
+              className="text-sm text-muted-foreground"
+            >
+              Password
+            </label>
             <Input
-              className="h-8 border-border/70 bg-background/40 font-mono text-xs"
+              id="auth-password"
+              className="app-mono text-xs"
               value={auth.password ?? ""}
               type="password"
               onChange={(event) =>
@@ -110,8 +127,13 @@ export function AuthEditor({
       ) : null}
       {auth?.authType === "apikey" ? (
         <>
-          <div className="grid grid-cols-[140px_minmax(0,1fr)] items-center gap-3">
-            <label className="text-xs text-muted-foreground">Add to</label>
+          <div className="grid grid-cols-[104px_minmax(0,1fr)] items-center gap-3">
+            <label
+              htmlFor="auth-location"
+              className="text-sm text-muted-foreground"
+            >
+              Add to
+            </label>
             <Select
               value={auth.addTo ?? "header"}
               onValueChange={(value) => {
@@ -119,7 +141,7 @@ export function AuthEditor({
                 if (addTo) onChange({ ...auth, addTo });
               }}
             >
-              <SelectTrigger className="h-8 border-border/70 bg-background/40 text-xs">
+              <SelectTrigger id="auth-location" className="w-full max-w-56">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -131,10 +153,13 @@ export function AuthEditor({
               </SelectContent>
             </Select>
           </div>
-          <div className="grid grid-cols-[140px_minmax(0,1fr)] items-center gap-3">
-            <label className="text-xs text-muted-foreground">Key</label>
+          <div className="grid grid-cols-[104px_minmax(0,1fr)] items-center gap-3">
+            <label htmlFor="auth-key" className="text-sm text-muted-foreground">
+              Key
+            </label>
             <Input
-              className="h-8 border-border/70 bg-background/40 font-mono text-xs"
+              id="auth-key"
+              className="app-mono text-xs"
               value={auth.key ?? ""}
               placeholder="Authorization"
               onChange={(event) =>
@@ -142,10 +167,16 @@ export function AuthEditor({
               }
             />
           </div>
-          <div className="grid grid-cols-[140px_minmax(0,1fr)] items-center gap-3">
-            <label className="text-xs text-muted-foreground">Value</label>
+          <div className="grid grid-cols-[104px_minmax(0,1fr)] items-center gap-3">
+            <label
+              htmlFor="auth-value"
+              className="text-sm text-muted-foreground"
+            >
+              Value
+            </label>
             <Input
-              className="h-8 border-border/70 bg-background/40 font-mono text-xs"
+              id="auth-value"
+              className="app-mono text-xs"
               value={auth.value ?? ""}
               placeholder="Bearer {{token}}"
               onChange={(event) =>

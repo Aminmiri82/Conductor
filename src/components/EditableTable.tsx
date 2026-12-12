@@ -18,11 +18,10 @@ export function TableFrame({
 }) {
   return (
     <div
-      className={cn("overflow-hidden border", className)}
-      style={{
-        borderColor: "var(--app-line)",
-        borderRadius: "var(--app-radius-lg)",
-      }}
+      className={cn(
+        "overflow-x-auto rounded-lg border bg-background app-scroll",
+        className,
+      )}
     >
       {children}
     </div>
@@ -41,7 +40,7 @@ export function HeaderRow({
   return (
     <div
       className={cn(
-        "grid items-center border-b border-[var(--app-line)] bg-[rgb(255_255_255/.02)] px-1 text-[11px] uppercase tracking-[0.06em] text-[var(--app-dim)]",
+        "grid h-8 items-center border-b bg-muted/50 px-1 text-xs font-medium text-muted-foreground",
         columns,
         className,
       )}
@@ -63,7 +62,7 @@ export function Row({
   return (
     <div
       className={cn(
-        "grid items-center border-b border-[var(--app-line)] px-1 last:border-b-0",
+        "grid items-center border-b px-1 last:border-b-0 has-[>input[type=checkbox]:not(:checked)]:text-muted-foreground hover:bg-foreground/3 focus-within:bg-foreground/4",
         columns,
         className,
       )}
@@ -86,7 +85,7 @@ export function CheckboxCell({
     <input
       type="checkbox"
       aria-label={label}
-      className="mx-auto size-3 accent-[var(--app-accent)]"
+      className="mx-auto size-3.5 accent-primary focus-visible:outline-offset-2"
       checked={checked}
       onChange={(event) => onChange(event.target.checked)}
     />
@@ -97,7 +96,7 @@ export function CellInput({ className, ...props }: ComponentProps<"input">) {
   return (
     <Input
       className={cn(
-        "app-mono h-8 rounded-none border-0 bg-transparent text-xs shadow-none focus-visible:ring-0 dark:bg-transparent",
+        "app-mono h-8 rounded-none border-0 bg-transparent text-xs shadow-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70 dark:bg-transparent",
         className,
       )}
       {...props}
@@ -118,10 +117,13 @@ export function RemoveButton({
     <Button
       variant="ghost"
       size="icon"
-      className={cn("size-7 text-[var(--app-dim)]", className)}
+      className={cn(
+        "size-7 justify-self-center text-muted-foreground hover:text-destructive dark:hover:bg-destructive/10",
+        className,
+      )}
       onClick={onClick}
-      title={title}
-      aria-label={title}
+      title={title ?? "Remove row"}
+      aria-label={title ?? "Remove row"}
     >
       <Trash2 className="size-3.5" />
     </Button>
