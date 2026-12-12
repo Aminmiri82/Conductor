@@ -115,7 +115,9 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
                 entries.remove("$name");
                 create(root, &name, entries)?
             }
-            Action::Share { name, values, .. } => {
+            Action::Share {
+                name, keys, values, ..
+            } => {
                 let stem = private_stem(file);
                 let actual = entries.get("$name").map_or(stem, |n| n.fields().0);
                 if name != actual {
@@ -126,6 +128,9 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
                 check_private(root, &[file])?;
                 let mut remaining = entries.clone();
                 remaining.remove("$name");
+                if !remaining.keys().eq(keys.iter()) {
+                    return Err(input("Variable names changed. Review them again."));
+                }
                 for (key, value) in &values {
                     if !format::valid_variable_key(key)
                         || entries.get(key).map(|v| v.fields().0) != Some(value.as_str())
@@ -140,7 +145,7 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
                     id: uuid::Uuid::new_v4().to_string(),
                     name,
                     values,
-                    secrets: Default::default(),
+                    secrets: remaining.keys().cloned().collect(),
                 };
                 format::validate_environment(&env)?;
                 let shared = format!("{ENVIRONMENTS}/{stem}.json");

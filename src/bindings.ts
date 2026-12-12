@@ -309,7 +309,7 @@ export type MoveNodeInput = {
 	position: number,
 };
 
-export type PrivateEnvironmentAction = { kind: "create"; collectionId: string; name: string } | { kind: "copy"; environmentId: string; name: string } | { kind: "share"; environmentId: string; name: string; values: { [key in string]: string } } | { kind: "move"; environmentId: string } | { kind: "rename"; environmentId: string; name: string } | { kind: "delete"; environmentId: string };
+export type PrivateEnvironmentAction = { kind: "create"; collectionId: string; name: string } | { kind: "copy"; environmentId: string; name: string } | { kind: "share"; environmentId: string; keys: string[]; name: string; values: { [key in string]: string } } | { kind: "move"; environmentId: string } | { kind: "rename"; environmentId: string; name: string } | { kind: "delete"; environmentId: string };
 
 export type RenameEnvironmentInput = {
 	environmentId: string,
@@ -328,7 +328,7 @@ export type RepositoryPublishScope = {
 	environmentId: string | null,
 	name: string,
 	sharedKeys: string[],
-	secretKeys: string[],
+	inlineKeys: string[],
 	path: string,
 	privateEnvironment: boolean,
 	enabledKeys: string[],
@@ -440,7 +440,7 @@ export type SharePreview = {
 	sensitive: boolean,
 };
 
-export type SharedVariableChange = { kind: "value"; previous: string; value: string } | { kind: "requiredSecret" } | { kind: "makeShared"; preview: SharePreview } | { kind: "makePrivate"; previous: string };
+export type SharedVariableChange = { kind: "value"; previous: string; value: string } | { kind: "requiredSecret" } | { kind: "makeShared"; preview: SharePreview } | { kind: "makePrivate"; previous: string } | { kind: "remove"; previous: string };
 
 /**
  *  What one editor changed in one target: keys to set and keys to remove.

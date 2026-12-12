@@ -71,7 +71,6 @@ export const api = {
   sendRequest: (request: RequestDetail, environmentId: string | null) =>
     commands.sendRequest({ request, environmentId }),
   previewVariableShare: commands.previewVariableShare,
-  getSharedVariable: commands.getSharedVariable,
   saveSharedVariable: commands.saveSharedVariable,
   listVariables: commands.listVariables,
   applyVariableChanges: commands.applyVariableChanges,

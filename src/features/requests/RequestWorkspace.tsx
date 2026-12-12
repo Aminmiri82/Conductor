@@ -326,24 +326,12 @@ function ParamsEditor({ requestId }: { requestId: string }) {
           rows={pathParams}
           onChange={(pathParams) => updateRequest({ pathParams })}
           placeholder="Path parameter"
-          empty={
-            <>
-              Add <code className="app-mono text-foreground">:name</code> to the
-              URL path to define a parameter.
-            </>
-          }
         />
         <ParameterSection
           title="Query parameters"
           rows={query}
           onChange={(query) => updateRequest({ query })}
           placeholder="Query parameter"
-          empty={
-            <>
-              Add <code className="app-mono text-foreground">?name=value</code>{" "}
-              to the URL to define a parameter.
-            </>
-          }
         />
       </div>
     </ScrollArea>
@@ -514,21 +502,13 @@ function ParameterSection({
   rows,
   onChange,
   placeholder,
-  empty,
 }: {
   title: string;
   rows: KeyValue[];
   onChange: (rows: KeyValue[]) => void;
   placeholder: string;
-  empty: React.ReactNode;
 }) {
-  if (!rows.length) {
-    return (
-      <p className="order-last text-xs leading-5 text-muted-foreground">
-        {empty}
-      </p>
-    );
-  }
+  if (!rows.length) return null;
   return (
     <section>
       <h3 className="mb-1.5 text-xs font-semibold">{title}</h3>

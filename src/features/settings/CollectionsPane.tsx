@@ -1,4 +1,4 @@
-import { collectionLabel } from "@/features/collections/storageLocation";
+import { RepositoryIcon } from "@/features/collections/RepositoryIcon";
 import { openSettings } from "@/features/shell/openSettings";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { RepositoryPublishScope } from "@/bindings";
@@ -261,7 +261,8 @@ export function CollectionsPane() {
               title={`All (${collections.length})`}
               items={collections.map((collection) => ({
                 id: collection.id,
-                name: collectionLabel(collection, collections),
+                name: collection.name,
+                icon: collection.repository && <RepositoryIcon />,
                 markTitle:
                   collection.id === activeCollectionId
                     ? "Open in the sidebar"

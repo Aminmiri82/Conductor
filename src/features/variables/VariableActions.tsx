@@ -1,15 +1,13 @@
-import { Globe, Lock, Pencil, Trash2, Undo2 } from "lucide-react";
+import { Globe, Lock, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { VariableEntry, VariableTarget } from "@/features/types";
 
 export type PublicEdit = {
   target: VariableTarget;
   key: string;
-} & (
-  | { kind: "edit" }
-  | { kind: "makePublic"; value: string }
-  | { kind: "makePrivate"; value: string }
-);
+  kind: "remove" | "makePublic" | "makePrivate";
+  value: string;
+};
 
 export function VariableActions({
   variable,
@@ -47,22 +45,20 @@ export function VariableActions({
       icon: Lock,
       run: () => onEdit({ kind: "makePrivate", target, key, value }),
     });
-  }
-  if (presentation?.editShared) {
     actions.push({
-      title: "Edit public value",
-      icon: Pencil,
-      run: () => onEdit({ kind: "edit", target, key }),
+      title: "Remove public value",
+      icon: Trash2,
+      run: () => onEdit({ kind: "remove", target, key, value }),
     });
   }
   if (onRemove && !missing && presentation?.removal !== "none") {
     actions.push({
       title: reset
-        ? "Use public value"
+        ? "Remove private override and restore public value"
         : presentation
           ? "Remove private value"
           : "Remove variable",
-      icon: reset ? Undo2 : Trash2,
+      icon: Trash2,
       run: onRemove,
     });
   }

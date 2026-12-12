@@ -211,6 +211,15 @@ function BinaryFileEditor({
 
   return (
     <div className="space-y-3 p-4">
+      <Input
+        aria-label="Content-Type"
+        className="app-mono max-w-sm text-xs"
+        value={contentType}
+        placeholder="Content-Type"
+        onChange={(event) =>
+          onChange({ path, contentType: event.target.value || null })
+        }
+      />
       <div className="overflow-hidden rounded-lg border">
         <div className="grid h-8 grid-cols-[120px_minmax(0,1fr)_34px] items-center border-b bg-muted/50 px-2 text-xs font-medium text-muted-foreground">
           <div>File</div>
@@ -244,15 +253,6 @@ function BinaryFileEditor({
           </Button>
         </div>
       </div>
-      <Input
-        aria-label="Content-Type"
-        className="app-mono max-w-sm text-xs"
-        value={contentType}
-        placeholder="Content-Type"
-        onChange={(event) =>
-          onChange({ path, contentType: event.target.value || null })
-        }
-      />
     </div>
   );
 }

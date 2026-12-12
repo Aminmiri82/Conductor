@@ -56,7 +56,7 @@ export default function RepositoryCreateDialog({
       scope.environmentId !== null ||
       scope.enabledKeys.length ||
       scope.disabledKeys.length ||
-      scope.secretKeys.length,
+      scope.inlineKeys.length,
   );
   const needsConfirmation = preview?.some(
     (scope) =>
@@ -186,8 +186,8 @@ export default function RepositoryCreateDialog({
                   <h3 className="text-sm font-medium">Review visibility</h3>
                   <p className="text-[var(--app-dim)]">
                     Public values are readable by anyone with repository access.
-                    Private values stay in ignored files. Mark a private value
-                    required to publish its name with a blank placeholder.
+                    Private variables share only their names as blank
+                    placeholders. Their values stay in ignored files.
                   </p>
                 </div>
                 <div className="divide-y divide-[var(--app-line)] rounded-md border border-[var(--app-line)] text-xs">
@@ -296,16 +296,11 @@ function ScopeReview({
 }) {
   const name = scope.environmentId === null ? "Collection" : scope.name;
   const credentials = publicCredentials(scope);
-  const inline = scope.secretKeys.filter(
-    (key) => !scope.enabledKeys.includes(key),
-  );
-
-  function changeKey(key: string, isPublic: boolean, required: boolean) {
-    const sharedKeys = scope.sharedKeys.filter((item) => item !== key);
-    const secretKeys = scope.secretKeys.filter((item) => item !== key);
-    if (isPublic) sharedKeys.push(key);
-    if (required) secretKeys.push(key);
-    onChange({ ...scope, sharedKeys, secretKeys, confirmedCredentials: false });
+  function changeKey(key: string, isPublic: boolean) {
+    const sharedKeys = isPublic
+      ? [...scope.sharedKeys, key]
+      : scope.sharedKeys.filter((item) => item !== key);
+    onChange({ ...scope, sharedKeys, confirmedCredentials: false });
   }
 
   return (
@@ -322,7 +317,6 @@ function ScopeReview({
                 ...scope,
                 privateEnvironment: !isPublic,
                 sharedKeys: [],
-                secretKeys: [],
                 confirmedCredentials: false,
               })
             }
@@ -337,7 +331,7 @@ function ScopeReview({
         <>
           {!scope.enabledKeys.length &&
             !scope.disabledKeys.length &&
-            !inline.length && (
+            !scope.inlineKeys.length && (
               <p className="text-[var(--app-dim)]">No variables</p>
             )}
           {scope.enabledKeys.map((key) => {
@@ -345,33 +339,18 @@ function ScopeReview({
             return (
               <div key={key} className="flex flex-wrap items-center gap-2">
                 <code className="min-w-0 flex-1">{key}</code>
-                {!isPublic && (
-                  <label className="flex cursor-pointer items-center gap-1">
-                    <input
-                      type="checkbox"
-                      className="accent-[var(--app-accent)]"
-                      aria-label={`Require ${key} in ${name}`}
-                      checked={scope.secretKeys.includes(key)}
-                      disabled={disabled}
-                      onChange={(event) =>
-                        changeKey(key, false, event.target.checked)
-                      }
-                    />
-                    Required
-                  </label>
-                )}
                 <Visibility
                   label={`Visibility of ${key} in ${name}`}
                   isPublic={isPublic}
                   disabled={disabled}
-                  onChange={(value) => changeKey(key, value, false)}
+                  onChange={(value) => changeKey(key, value)}
                 />
               </div>
             );
           })}
-          {inline.map((key) => (
+          {scope.inlineKeys.map((key) => (
             <p key={key}>
-              <code>{key}</code> · Private · Required
+              <code>{key}</code> · Private
             </p>
           ))}
           {scope.disabledKeys.map((key) => (
@@ -410,27 +389,23 @@ function FileSummary({ scopes }: { scopes: RepositoryPublishScope[] }) {
   const paths: string[] = [];
   let publicCount = 0;
   let privateCount = 0;
-  let requiredCount = 0;
   for (const scope of scopes) {
-    const publicKeys = new Set(scope.sharedKeys);
-    const privateKeys = new Set(
-      [...scope.enabledKeys, ...scope.disabledKeys, ...scope.secretKeys].filter(
-        (key) => !publicKeys.has(key),
-      ),
-    );
-    publicCount += publicKeys.size;
-    privateCount += privateKeys.size;
-    requiredCount += scope.secretKeys.length;
+    const privateKeys =
+      scope.enabledKeys.length +
+      scope.disabledKeys.length +
+      scope.inlineKeys.length -
+      scope.sharedKeys.length;
+    publicCount += scope.sharedKeys.length;
+    privateCount += privateKeys;
     if (!scope.privateEnvironment) paths.push(scope.path);
-    if (scope.privateEnvironment || privateKeys.size)
+    if (scope.privateEnvironment || privateKeys)
       paths.push(scope.path.replace(/\.json$/, ".local.json"));
   }
   return (
     <details className="text-xs">
       <summary className="cursor-pointer">
         {paths.length} variable {paths.length === 1 ? "file" : "files"} ·{" "}
-        {publicCount} public values · {privateCount} private values ·{" "}
-        {requiredCount} required
+        {publicCount} public values · {privateCount} private values
       </summary>
       <ul className="mt-1 text-[var(--app-dim)]">
         {paths.map((path) => (

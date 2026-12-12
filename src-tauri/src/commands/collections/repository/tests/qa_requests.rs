@@ -681,7 +681,7 @@ fn publishing_inline_credentials_keeps_them_local_and_leaves_the_original_intact
         )
         .unwrap();
     let preview = publish_preview(&connection, &source).unwrap();
-    assert_eq!(preview[0].secret_keys.len(), 5);
+    assert_eq!(preview[0].inline_keys.len(), 5);
     assert!(!serde_json::to_string(&preview)
         .unwrap()
         .contains("fixture-"));

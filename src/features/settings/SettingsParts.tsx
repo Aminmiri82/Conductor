@@ -119,6 +119,7 @@ type ListDrawerItem = {
   name: string;
   // A dot before the name, e.g. the collection open in the sidebar.
   markTitle?: string;
+  icon?: ReactNode;
   badge?: ReactNode;
   aside?: ReactNode;
 };
@@ -207,6 +208,7 @@ export function ListDrawer({
           return (
             <div key={item.id} className={rowClass}>
               {mark}
+              {item.icon}
               <input
                 autoFocus
                 defaultValue={item.name}
@@ -243,6 +245,7 @@ export function ListDrawer({
             onClick={() => onSelect(item.id)}
           >
             {mark}
+            {item.icon}
             <span className="min-w-0 flex-1 truncate">{item.name}</span>
             {item.badge}
             {item.aside !== undefined ? (

@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { openSettings } from "@/features/shell/openSettings";
-import { collectionLabel } from "./storageLocation";
+import { RepositoryIcon } from "./RepositoryIcon";
 import { GitBranch, Import, Plus, RefreshCw } from "lucide-react";
 import { api } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -408,15 +408,8 @@ export function CollectionSidebar() {
             <SelectContent>
               {collections.map((collection) => (
                 <SelectItem key={collection.id} value={collection.id}>
-                  {collection.repository ? (
-                    <GitBranch
-                      className="size-3.5 text-[var(--app-dim)]"
-                      aria-label="Repository collection"
-                    />
-                  ) : null}
-                  <span className="truncate">
-                    {collectionLabel(collection, collections)}
-                  </span>
+                  {collection.repository && <RepositoryIcon />}
+                  <span className="truncate">{collection.name}</span>
                 </SelectItem>
               ))}
             </SelectContent>
@@ -428,13 +421,10 @@ export function CollectionSidebar() {
               <button
                 type="button"
                 className="min-w-0 flex-1 truncate text-left text-xs text-[var(--app-dim)] hover:text-[var(--app-text)]"
-                title={repository.root}
+                title="Manage repository"
                 onClick={() => openSettings({ tab: "collections" })}
-                aria-label={`Manage storage at ${repository.root}`}
+                aria-label="Manage repository"
               >
-                <span className="app-mono block truncate">
-                  {repository.root}
-                </span>
                 <span
                   role="status"
                   className={repository.issue ? "text-amber-300" : undefined}

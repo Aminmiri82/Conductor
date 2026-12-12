@@ -1137,6 +1137,14 @@ pub(crate) fn edit_shared(
             }
             after.values.insert(key.into(), value);
         }
+        SharedVariableChange::Remove { previous } => {
+            if before.values.get(key) != Some(&previous) {
+                return Err(input(format!(
+                    "The shared value for {key:?} changed on disk. Refresh and try again."
+                )));
+            }
+            after.values.remove(key);
+        }
         SharedVariableChange::MakePrivate { previous } => {
             if before.values.get(key) != Some(&previous) {
                 return Err(input(format!(
@@ -1155,6 +1163,7 @@ pub(crate) fn edit_shared(
             next.insert(key.into(), LocalValue::Plain(previous));
             write_file(&target.root, &local, original.as_deref(), &entries, &next)?;
             after.values.remove(key);
+            after.secrets.insert(key.into());
         }
         SharedVariableChange::RequiredSecret => {
             if before.values.contains_key(key) {
@@ -1529,6 +1538,7 @@ pub(super) fn share_source(
         let selected = approved.and_then(|choices| choices.get(scopes.len()));
         let private_environment =
             id.is_some() && selected.is_none_or(|scope| scope.private_environment);
+        let inline_keys = secrets.clone();
         let mut enabled_keys = BTreeSet::new();
         let mut disabled_keys = BTreeSet::new();
         let mut credential_keys = BTreeSet::new();
@@ -1557,9 +1567,16 @@ pub(super) fn share_source(
                     ));
                 }
                 values.insert(key, value.into());
-            } else if selected.map_or(credential, |scope| scope.secret_keys.contains(&key)) {
-                secrets.insert(key);
             }
+        }
+        if !private_environment {
+            secrets.extend(
+                enabled_keys
+                    .iter()
+                    .chain(&disabled_keys)
+                    .filter(|key| !values.contains_key(*key))
+                    .cloned(),
+            );
         }
         let confirmed_credentials = values.keys().any(|key| credential_keys.contains(key));
         scopes.push(RepositoryPublishScope {
@@ -1576,7 +1593,7 @@ pub(super) fn share_source(
             credential_keys,
             confirmed_credentials,
             shared_keys: values.keys().cloned().collect(),
-            secret_keys: secrets.clone(),
+            inline_keys,
             revision: format!("{:016x}", revision.finish()),
         });
         match &file.entity {

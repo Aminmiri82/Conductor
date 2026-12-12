@@ -8,7 +8,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import type { PublicEdit } from "./VariableActions";
 import { useVariableMasks } from "./variableMasks";
 import { requireVariableSave } from "./autosave";
@@ -28,6 +27,7 @@ export function SharedVariableDialog({
   const [revealed, setRevealed] = useState(false);
   const { target, key: variableKey } = edit;
   const promoting = edit.kind === "makePublic";
+  const removing = edit.kind === "remove";
   const makingPrivate = edit.kind === "makePrivate";
   const [preview, setPreview] = useState<SharePreview>();
   const [confirmed, setConfirmed] = useState(false);
@@ -35,34 +35,25 @@ export function SharedVariableDialog({
     ? "Make public"
     : makingPrivate
       ? "Make private"
-      : "Edit public value";
-  const [previous, setPrevious] = useState<string>();
-  const [text, setText] = useState("");
+      : "Remove public value";
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (makingPrivate) return;
+    if (!promoting) return;
     let open = true;
     async function load(key: string) {
-      if (edit.kind === "makePublic") {
-        await requireVariableSave(prepare);
-        if (!open) return;
-        const result = await api.previewVariableShare(target, key);
-        if (!open) return;
-        if (result.value !== edit.value) {
-          setError(
-            "The saved value differs from this row. Refresh and review it before sharing.",
-          );
-          return;
-        }
-        setPreview(result);
-      } else {
-        const value = await api.getSharedVariable(target, key);
-        if (!open) return;
-        setPrevious(value);
-        setText(value);
+      await requireVariableSave(prepare);
+      if (!open) return;
+      const result = await api.previewVariableShare(target, key);
+      if (!open) return;
+      if (result.value !== edit.value) {
+        setError(
+          "The saved value differs from this row. Refresh and review it before sharing.",
+        );
+        return;
       }
+      setPreview(result);
     }
     void load(variableKey).catch((error: unknown) => {
       if (open) setError(String(error));
@@ -70,7 +61,7 @@ export function SharedVariableDialog({
     return () => {
       open = false;
     };
-  }, [target, variableKey, edit, makingPrivate, prepare]);
+  }, [target, variableKey, edit.value, promoting, prepare]);
 
   const masked = isMasked(target, variableKey, preview?.sensitive ?? false);
   let change: SharedVariableChange | undefined;
@@ -78,8 +69,8 @@ export function SharedVariableDialog({
     if (preview && confirmed) change = { kind: "makeShared", preview };
   } else if (makingPrivate) {
     change = { kind: "makePrivate", previous: edit.value };
-  } else if (previous !== undefined) {
-    change = { kind: "value", previous, value: text };
+  } else {
+    change = { kind: "remove", previous: edit.value };
   }
 
   async function save(change: SharedVariableChange) {
@@ -120,12 +111,16 @@ export function SharedVariableDialog({
               </>
             ) : makingPrivate ? (
               <>
-                Move <strong>{variableKey}</strong> to your local file and
-                remove it from the shared {target.scope} file. This won’t erase
-                it from Git history.
+                Move <strong>{variableKey}</strong> to your local file and leave
+                a blank placeholder in the shared {target.scope} file. This
+                won’t erase the previous value from Git history.
               </>
             ) : (
-              `Change the public default for ${variableKey} in the repository.`
+              <>
+                Remove <strong>{variableKey}</strong> from the shared{" "}
+                {target.scope} file? Everyone who pulls this change loses the
+                public default. Private overrides and Git history are unchanged.
+              </>
             )}
           </DialogDescription>
         </DialogHeader>
@@ -177,7 +172,7 @@ export function SharedVariableDialog({
                     onChange={(event) => setConfirmed(event.target.checked)}
                   />
                   {preview.required
-                    ? "Remove the required secret declaration. I confirm this value is safe to share."
+                    ? "Replace the blank placeholder with this public value. I confirm this value is safe to share."
                     : "I confirm this value can be made public in the repository."}
                 </label>
               </div>
@@ -188,18 +183,7 @@ export function SharedVariableDialog({
                 </p>
               )
             )
-          ) : makingPrivate ? null : (
-            <label className="grid gap-1.5 text-xs">
-              Public value
-              <Input
-                value={text}
-                type={masked && !revealed ? "password" : "text"}
-                disabled={saving}
-                readOnly={previous === undefined}
-                onChange={(event) => setText(event.target.value)}
-              />
-            </label>
-          )}
+          ) : null}
           {error ? (
             <p role="alert" className="text-xs text-destructive">
               {error}
@@ -214,8 +198,12 @@ export function SharedVariableDialog({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={!change || saving}>
-              {edit.kind === "edit" ? "Save public value" : title}
+            <Button
+              type="submit"
+              variant={removing ? "destructive" : "default"}
+              disabled={!change || saving}
+            >
+              {title}
             </Button>
           </div>
         </form>

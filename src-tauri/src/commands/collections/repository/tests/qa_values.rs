@@ -463,7 +463,7 @@ fn making_a_variable_public_then_private_preserves_its_value_and_scope() {
         refresh_all(&mut connection).unwrap();
         let shared: serde_json::Value =
             serde_json::from_slice(&fs::read(directory.join(path)).unwrap()).unwrap();
-        assert!(shared.get("region").is_none());
+        assert_eq!(shared.get("region"), Some(&serde_json::Value::Null));
         let row = read_variables(&connection, scope)
             .unwrap()
             .into_iter()
@@ -722,17 +722,27 @@ fn sharing_a_private_environment_only_publishes_reviewed_values() {
     refresh_all(&mut db).unwrap();
     let env = read_environments(&db).unwrap().pop().unwrap();
     let share = |key: &str, value: &str| Action::Share {
+        keys: ["url", "bucket", "token"].map(String::from).into(),
         environment_id: env.id.clone(),
         name: env.name.clone(),
         values: BTreeMap::from([(key.into(), value.into())]),
     };
     assert!(values::private::apply(&mut db, share("url", "stale")).is_err());
 
+    let mut stale = share("token", "hidden");
+    if let Action::Share { keys, .. } = &mut stale {
+        keys.remove("bucket");
+    }
+    assert!(values::private::apply(&mut db, stale).is_err());
     let shared = dir.join("dev.json");
     assert!(!shared.exists());
     values::private::apply(&mut db, share("token", "hidden")).unwrap();
     let text = fs::read_to_string(shared).unwrap();
     assert!(!text.contains("original") && !text.contains("personal") && text.contains("hidden"));
+    let published: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for key in ["url", "bucket"] {
+        assert_eq!(published.get(key), Some(&serde_json::Value::Null));
+    }
     let local = fs::read_to_string(path).unwrap();
     assert!(local.contains("original") && local.contains("personal") && !local.contains("hidden"));
     let envs = read_environments(&db).unwrap();
@@ -781,4 +791,39 @@ fn presentation_changes_do_not_invalidate_review_or_change_the_published_value()
         serde_json::from_slice(&fs::read(data.join(values::COLLECTION)).unwrap()).unwrap();
     assert_eq!(published["host"], "fixture");
     assert!(!file.exists());
+}
+
+#[test]
+fn removing_a_public_default_checks_the_reviewed_value_and_keeps_private_overrides() {
+    let root = Scratch::new();
+    let mut db = test_connection();
+    let scope = VariableTarget::Collection {
+        collection_id: connect(&mut db, &root.0, true, None).unwrap().collection_id,
+    };
+    let target = values::target(&db, &scope).unwrap().unwrap();
+    let dir = root.0.join(".conductor/variables/collection");
+    let shared = dir.join("collection.json");
+    let local = dir.join("collection.local.json");
+    fs::write(&shared, br#"{"region":"east","other":"keep"}"#).unwrap();
+    fs::write(&local, br#"{"region":"north"}"#).unwrap();
+    let remove = |previous: &str| {
+        values::edit_shared(
+            &db,
+            &target,
+            "region",
+            SharedVariableChange::Remove {
+                previous: previous.into(),
+            },
+        )
+    };
+    assert!(remove("west").is_err());
+    remove("east").unwrap();
+    refresh_all(&mut db).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(shared).unwrap()).unwrap();
+    assert_eq!(saved, serde_json::json!({"other":"keep"}));
+    assert_eq!(fs::read(local).unwrap(), br#"{"region":"north"}"#);
+    let rows = read_variables(&db, &scope).unwrap();
+    let region = rows.iter().find(|row| row.key == "region").unwrap();
+    assert_eq!(region.value, "north");
+    assert!(!region.presentation.as_ref().unwrap().fixed_key);
 }

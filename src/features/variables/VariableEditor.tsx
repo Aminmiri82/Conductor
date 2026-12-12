@@ -377,7 +377,7 @@ const VariableEditor = memo(function VariableEditor({
                       >
                         {row.key}
                       </div>
-                      <VariableOrigin origin={row.origin} />
+                      <VariableOrigin variable={row} />
                     </div>
                     <Select
                       value={row.scope}
@@ -417,7 +417,7 @@ const VariableEditor = memo(function VariableEditor({
                       onBlur={() => void autosaver.flush()}
                       placeholder={
                         row.origin === "missingSecret"
-                          ? "Enter required secret"
+                          ? "Enter private value"
                           : undefined
                       }
                       onChange={(event) =>

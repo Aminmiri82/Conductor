@@ -68,6 +68,7 @@ export function EnvironmentDialog({
           kind: "share",
           environmentId: mode.source.id,
           name: mode.source.name,
+          keys: eligible.map((v) => v.key.trim()),
           values: reviewed,
         });
       } else if (copying) {
@@ -129,7 +130,7 @@ export function EnvironmentDialog({
           </DialogTitle>
           <DialogDescription>
             {sharing
-              ? "The environment name and checked values will be visible in Git. Other values stay private."
+              ? "The environment and all variable names will be visible in Git. Unchecked values stay private and appear as blank placeholders."
               : copying
                 ? "Choose a name for the copy. The original stays unchanged."
                 : "Choose where this environment belongs."}
@@ -190,8 +191,7 @@ export function EnvironmentDialog({
               ))}
               <p className="mt-2 text-[var(--app-dim)]">
                 Checked values become enabled, readable defaults in Git,
-                including masked values. Leave everything unchecked to share
-                only the name.
+                including masked values.
               </p>
             </div>
           ) : (
@@ -207,7 +207,7 @@ export function EnvironmentDialog({
                 {local
                   ? "The name and all values stay in a Git-ignored .local.json file."
                   : copying
-                    ? "Public defaults and required keys go in Git. Your overrides stay private."
+                    ? "Public defaults and private placeholders go in Git. Your overrides stay private."
                     : "The name goes in Git. Values stay private until you publish them."}
               </p>
             </>

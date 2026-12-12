@@ -51,8 +51,14 @@ private cannot remove it from Git history.
 
 ## Linking And Unlinking
 
-When publishing a local collection, Conductor keeps environments and values
-private by default. It [extracts inline credentials](../../src-tauri/src/commands/collections/repository/credentials.rs)
+When publishing a collection or environment, Conductor shares each private
+variable name with a `null` placeholder, including disabled variables. Only
+values marked public go in the shared file. Entirely private environments
+stay local, including their names and keys. Making a public value private
+leaves a placeholder. Adding a local variable after linking writes only to
+the ignored file.
+
+Conductor [extracts inline credentials](../../src-tauri/src/commands/collections/repository/credentials.rs)
 from structured auth and recognized headers into local collection variables.
 Shared files use references. Review URLs, bodies, scripts and custom headers
 separately because they can still contain secrets. A change to the reviewed

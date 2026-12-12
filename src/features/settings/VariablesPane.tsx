@@ -1,4 +1,4 @@
-import { collectionLabel } from "@/features/collections/storageLocation";
+import { RepositoryIcon } from "@/features/collections/RepositoryIcon";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import {
   type ChangeEvent,
@@ -625,21 +625,7 @@ export function VariablesPane({
   }
 
   const duplicates = duplicateKeys(variables);
-  const collectionNames = useMemo(() => {
-    const groups = new Map<string, typeof collections>();
-    for (const item of collections) {
-      const group = groups.get(item.name);
-      if (group) group.push(item);
-      else groups.set(item.name, [item]);
-    }
-    const names = new Map<string, string>();
-    for (const group of groups.values()) {
-      for (const item of group)
-        names.set(item.id, collectionLabel(item, group));
-    }
-    return names;
-  }, [collections]);
-  const selectedCollectionName = collectionNames.get(selectedCollectionId);
+  const selectedCollectionName = selectedCollection?.name;
 
   const newVariableButton = (
     <Button
@@ -733,7 +719,7 @@ export function VariablesPane({
                   }
                   placeholder={
                     missingSecret
-                      ? "Enter required secret"
+                      ? "Enter private value"
                       : repositoryBacked
                         ? "Private value"
                         : "Value"
@@ -751,7 +737,7 @@ export function VariablesPane({
                 />
                 {variable.origin ? (
                   <div className="-mt-1 px-2 pb-1 leading-none">
-                    <VariableOrigin origin={variable.origin} />
+                    <VariableOrigin variable={variable} />
                   </div>
                 ) : null}
               </div>
@@ -815,9 +801,8 @@ export function VariablesPane({
             <SelectContent>
               {collections.map((collection) => (
                 <SelectItem key={collection.id} value={collection.id}>
-                  <span className="truncate">
-                    {collectionNames.get(collection.id)}
-                  </span>
+                  {collection.repository && <RepositoryIcon />}
+                  <span className="truncate">{collection.name}</span>
                 </SelectItem>
               ))}
             </SelectContent>
@@ -1064,7 +1049,8 @@ export function VariablesPane({
               title="Collections"
               items={collections.map((collection) => ({
                 id: collection.id,
-                name: collectionNames.get(collection.id) ?? collection.name,
+                name: collection.name,
+                icon: collection.repository && <RepositoryIcon />,
                 markTitle:
                   collection.id === activeCollectionId
                     ? "Open in the sidebar"

@@ -400,8 +400,7 @@ fn review_regression_publish_preview_keeps_user_selected_keys_private() {
     let mut preview = publish_preview(&connection, &source).unwrap();
     assert_eq!(preview[0].environment_id, None);
     assert!(!preview[0].shared_keys.contains("host"));
-    assert!(preview[0].secret_keys.contains("apiKeyProd"));
-    preview[0].secret_keys.insert("host".into());
+    assert!(preview[0].credential_keys.contains("apiKeyProd"));
     assert_eq!(preview[1].environment_id.as_deref(), Some(env_id.as_str()));
     preview[1].private_environment = false;
     preview[1].shared_keys.insert("host".into());
@@ -418,7 +417,10 @@ fn review_regression_publish_preview_keeps_user_selected_keys_private() {
     )
     .unwrap();
     assert!(manifest.values.is_empty());
-    assert_eq!(manifest.secrets, preview[0].secret_keys);
+    assert_eq!(
+        manifest.secrets,
+        std::collections::BTreeSet::from(["host".into(), "apiKeyProd".into()])
+    );
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(
             &fs::read(
@@ -469,7 +471,6 @@ fn publishing_shares_public_values_and_keeps_private_values_in_local_json() {
     let mut preview = publish_preview(&connection, &source).unwrap();
     preview[1].private_environment = false;
     preview[1].shared_keys.insert("host".into());
-    preview[1].secret_keys.insert("token".into());
     let link = connect(&mut connection, &root.0, true, Some((&source, &preview))).unwrap();
     let path = format::list(&root.0, "variables/environments")
         .unwrap()
@@ -1081,7 +1082,6 @@ fn publishing_can_be_retried_when_the_initial_database_write_fails() {
         )
         .unwrap();
     assert!(preview[0].shared_keys.remove("host"));
-    preview[0].secret_keys.insert("host".into());
     let Err(error) = connect(&mut connection, &root.0, true, Some((&source, &preview))) else {
         panic!("the installed key is still shared");
     };
@@ -1619,7 +1619,7 @@ fn link_and_unlink_keep_one_collection_and_its_effective_values_even_offline() {
         .iter_mut()
         .find(|p| p.environment_id.is_none())
         .unwrap();
-    assert!(collection.secret_keys.remove("accessToken"));
+    assert!(collection.credential_keys.contains("accessToken"));
     collection.shared_keys.insert("accessToken".into());
     collection.confirmed_credentials = true;
     let opened = connect_inner(&mut db, &root.0, true, Some((&id, &preview)), Some(&id)).unwrap();
@@ -1902,7 +1902,6 @@ fn publication_review_requires_positive_confirmation_for_credentials() {
         "test-token",
     );
     let mut preview = publish_preview(&db, &id).unwrap();
-    preview[0].secret_keys.remove("custom");
     preview[0].shared_keys.insert("custom".into());
     assert!(connect(&mut db, &root.0, true, Some((&id, &preview))).is_err());
     assert!(!root.0.join(".conductor").exists());
@@ -1916,7 +1915,7 @@ fn publication_review_requires_positive_confirmation_for_credentials() {
 }
 
 #[test]
-fn publication_review_separates_visibility_from_masking_and_required_names() {
+fn publication_shares_placeholders_for_all_private_variables_regardless_of_masking() {
     let root = Scratch::new();
     let mut db = test_connection();
     let id = fixtures::collection(&db);
@@ -1932,13 +1931,12 @@ fn publication_review_separates_visibility_from_masking_and_required_names() {
     let mut preview = publish_preview(&db, &id).unwrap();
     preview[1].private_environment = false;
     preview[1].shared_keys.insert("team".into());
-    preview[1].secret_keys.insert("region".into());
     connect(&mut db, &root.0, true, Some((&id, &preview))).unwrap();
     let dir = root.0.join(".conductor/variables/environments");
     let public: serde_json::Value =
         serde_json::from_slice(&fs::read(dir.join("environment.json")).unwrap()).unwrap();
     assert_eq!(public["team"], "team-value");
-    assert!(public.get("personal").is_none());
+    assert_eq!(public.get("personal"), Some(&serde_json::Value::Null));
     assert_eq!(public.get("region"), Some(&serde_json::Value::Null));
     let private = fs::read_to_string(dir.join("environment.local.json")).unwrap();
     assert!(private.contains("personal-value") && private.contains("region-value"));

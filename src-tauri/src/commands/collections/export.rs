@@ -1061,7 +1061,6 @@ mod tests {
             let mut preview = repository::publish_preview(connection, &source).unwrap();
             preview[1].private_environment = false;
             preview[1].shared_keys.insert("host".into());
-            preview[1].secret_keys.insert("token".into());
             let linked = repository::connect(connection, &root, true, Some((&source, &preview)))
                 .unwrap();
             std::fs::write(
