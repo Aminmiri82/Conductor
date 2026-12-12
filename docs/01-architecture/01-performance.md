@@ -35,3 +35,5 @@ Use a clean checkout on AC power. Close unrelated builds. One warm-up is discard
 `pnpm perf:size` builds the shipping executable and reports its size and Cargo dependency count. The [budgets](../../perf/budgets.json) require review before raising a limit. The performance workflow runs on PRs with the needs perf job label.
 
 Keep deterministic budgets in Rust tests. The [import tests](../../native/src/commands/collections/import.rs) exercise a 2,000-request collection. The [send tests](../../native/src/commands/requests/sender.rs) guard against copying an entire response into its metadata. Timing and whole-process memory vary between runs and belong in the harness.
+
+See the [GPUI migration measurements](../../perf/GPUI.md) for the initial comparison and remaining regressions.
