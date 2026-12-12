@@ -36,14 +36,16 @@ export function AppTopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
   );
 
   return (
-    <div className="flex h-11 shrink-0 items-center gap-3 border-b border-[var(--app-line)] bg-[var(--app-panel)] px-3">
+    <div className="flex h-11 shrink-0 items-center gap-2 border-b bg-card px-2">
       <div className="flex min-w-0 items-center gap-2">
         <Button
           variant="ghost"
-          size="icon"
-          className="size-7 text-[var(--app-dim)] hover:text-[var(--app-text)]"
+          size="icon-sm"
+          className="text-muted-foreground"
           onClick={toggleSidebar}
-          title="Toggle sidebar"
+          aria-label="Toggle sidebar"
+          aria-pressed={sidebarVisible}
+          title="Toggle sidebar (⌘B)"
         >
           {sidebarVisible ? <PanelLeftClose /> : <PanelLeftOpen />}
         </Button>
@@ -68,7 +70,8 @@ export function AppTopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
       >
         <SelectTrigger
           aria-label="Active environment"
-          className="h-8 w-52 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs"
+          size="sm"
+          className="w-52 min-w-0 bg-secondary text-sm"
         >
           <SelectValue />
         </SelectTrigger>
@@ -93,13 +96,13 @@ export function AppTopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
       </Select>
       <Button
         variant="ghost"
-        size="icon"
-        className="size-7 border border-[var(--app-line)] text-[var(--app-dim)] hover:text-[var(--app-text)]"
-        style={{ borderRadius: "var(--app-radius)" }}
+        size="icon-sm"
+        className="text-muted-foreground"
         onClick={onOpenSettings}
-        title="Settings"
+        aria-label="Settings"
+        title="Settings (⌘,)"
       >
-        <Settings className="size-3.5" />
+        <Settings />
       </Button>
     </div>
   );

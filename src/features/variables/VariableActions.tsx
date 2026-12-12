@@ -71,7 +71,11 @@ export function VariableActions({
       key={title}
       variant="ghost"
       size="icon"
-      className="size-6 shrink-0 text-[var(--app-dim)]"
+      className={
+        Icon === Trash2
+          ? "size-6 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+          : "size-6 text-muted-foreground hover:text-foreground"
+      }
       title={title}
       aria-label={key ? `${title} for ${key}` : title}
       disabled={disabled}
@@ -80,7 +84,7 @@ export function VariableActions({
         run();
       }}
     >
-      <Icon className="size-3.5" />
+      <Icon className="size-4" />
     </Button>
   ));
 }

@@ -4,7 +4,7 @@ export type RequestOption = {
   id: string;
   name: string;
   method: string;
-  path: string;
+  parentPath: string;
   // Lowercased once when the tree changes, not on every keystroke.
   searchName: string;
   // Method and folder path, which ends with the name.
@@ -23,7 +23,7 @@ export function flattenRequests(
           id: node.requestId,
           name: node.name,
           method: node.method,
-          path,
+          parentPath,
           searchName: node.name.toLowerCase(),
           searchText: `${node.method} ${path}`.toLowerCase(),
         },

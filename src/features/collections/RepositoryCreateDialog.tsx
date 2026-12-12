@@ -103,12 +103,12 @@ export default function RepositoryCreateDialog({
             void create();
           }}
         >
-          <div className="min-h-0 space-y-3 overflow-y-auto p-4 wrap-anywhere">
+          <div className="app-scroll min-h-0 space-y-4 overflow-y-auto p-4 wrap-anywhere">
             <div className="space-y-1">
               <DialogTitle className="text-sm">
                 Set up repository collection
               </DialogTitle>
-              <DialogDescription className="text-xs text-[var(--app-dim)]">
+              <DialogDescription className="text-xs leading-5 text-muted-foreground">
                 <code>{root}/.conductor</code>
               </DialogDescription>
             </div>
@@ -119,7 +119,7 @@ export default function RepositoryCreateDialog({
             >
               <SelectTrigger
                 aria-label="Source collection"
-                className="w-full min-w-0 text-xs *:data-[slot=select-value]:truncate"
+                className="w-full min-w-0 bg-secondary *:data-[slot=select-value]:truncate"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -145,7 +145,7 @@ export default function RepositoryCreateDialog({
             </Select>
             {source !== "empty" && (
               <>
-                <div className="flex flex-wrap gap-4 text-xs">
+                <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
                   {[true, false].map((existing) => (
                     <label
                       key={String(existing)}
@@ -163,7 +163,7 @@ export default function RepositoryCreateDialog({
                     </label>
                   ))}
                 </div>
-                <p className="text-xs text-[var(--app-dim)]">
+                <p className="text-xs leading-5 text-muted-foreground">
                   {link
                     ? "Future edits to this collection will update repository files."
                     : "Your original collection stays unchanged."}{" "}
@@ -173,14 +173,17 @@ export default function RepositoryCreateDialog({
               </>
             )}
             {operation === "preview" && (
-              <p role="status" className="text-xs text-[var(--app-dim)]">
+              <p
+                role="status"
+                className="text-xs leading-5 text-muted-foreground"
+              >
                 Reviewing variables…
               </p>
             )}
             {preview && reviewScopes?.length ? (
               <>
                 <div className="space-y-1 text-xs">
-                  <h3 className="font-medium">Review visibility</h3>
+                  <h3 className="text-sm font-medium">Review visibility</h3>
                   <p className="text-[var(--app-dim)]">
                     Public values are readable by anyone with repository access.
                     Private values stay in ignored files. Mark a private value
@@ -205,7 +208,7 @@ export default function RepositoryCreateDialog({
               </>
             ) : null}
             {preview && (
-              <p className="text-xs text-[var(--app-dim)]">
+              <p className="text-xs leading-5 text-muted-foreground">
                 Requests are public. Check URLs, bodies, scripts and custom
                 headers for secrets. You choose when to commit and push in Git.
               </p>
@@ -272,7 +275,7 @@ function Visibility({
     <select
       aria-label={label}
       disabled={disabled}
-      className="rounded border border-[var(--app-line)] bg-[var(--app-panel-2)] px-2 py-1 text-xs"
+      className="h-7 shrink-0 rounded-md border bg-secondary px-2 text-xs focus-visible:outline-1 focus-visible:outline-ring"
       value={isPublic ? "public" : "private"}
       onChange={(event) => onChange(event.target.value === "public")}
     >
@@ -377,7 +380,7 @@ function ScopeReview({
             </p>
           ))}
           {credentials.length > 0 && (
-            <label className="flex cursor-pointer items-start gap-2 rounded border border-amber-500/40 p-2">
+            <label className="flex cursor-pointer items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-2 leading-5">
               <input
                 type="checkbox"
                 className="mt-0.5 accent-[var(--app-accent)]"

@@ -1,4 +1,4 @@
-import { Circle, X } from "lucide-react";
+import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
 
@@ -13,42 +13,56 @@ export function RequestTabsBar() {
   }
 
   return (
-    <div className="app-scroll flex h-10 min-w-0 items-end overflow-x-auto border-b border-[var(--app-line)] bg-[var(--app-panel)]">
+    <div className="app-scroll flex h-11 min-w-0 shrink-0 overflow-x-auto border-b bg-card">
       {tabs.map((tab) => {
         const active = tab.requestId === activeRequestId;
         return (
-          <button
+          <div
             key={tab.requestId}
             className={cn(
-              "group relative flex h-9 min-w-36 max-w-60 items-center gap-2 border-r border-[var(--app-line)] px-3 text-left text-xs text-[var(--app-dim)] hover:bg-[var(--app-panel-2)] hover:text-[var(--app-text)]",
-              active && "bg-[var(--app-panel-2)] text-[var(--app-text)]",
+              "group relative flex min-w-36 max-w-60 items-center border-r text-muted-foreground",
+              active
+                ? "bg-background text-foreground shadow-[inset_0_2px_var(--app-accent)]"
+                : "hover:bg-secondary hover:text-foreground",
             )}
-            style={{ textTransform: "var(--app-tab-transform)" }}
-            onClick={() => void selectRequest(tab.requestId)}
           >
-            {active ? (
-              <span className="absolute inset-x-0 top-0 h-0.5 bg-[var(--app-accent)]" />
-            ) : null}
-            <span
-              className="method-badge app-mono px-[5px] py-[2px] text-[10px] font-bold"
-              data-method={tab.method}
+            <button
+              type="button"
+              className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 pr-9 text-left text-sm focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+              style={{ textTransform: "var(--app-tab-transform)" }}
+              aria-current={active || undefined}
+              title={tab.name}
+              onClick={() => void selectRequest(tab.requestId)}
             >
-              {tab.method}
-            </span>
-            <span className="min-w-0 flex-1 truncate">{tab.name}</span>
-            <span className="relative grid size-4 shrink-0 place-items-center rounded hover:bg-accent">
-              {tab.dirty ? (
-                <Circle className="size-2.5 fill-[var(--app-accent)] text-[var(--app-accent)] group-hover:opacity-0" />
-              ) : null}
+              <span
+                title={tab.method}
+                className="method-badge app-mono max-w-16 shrink-0 truncate px-1 text-[10px] font-semibold leading-4"
+                data-method={tab.method}
+              >
+                {tab.method}
+              </span>
+              <span className="min-w-0 flex-1 truncate">{tab.name}</span>
+              {tab.dirty && <span className="sr-only">Unsaved changes</span>}
+            </button>
+            <button
+              type="button"
+              aria-label={`Close ${tab.name}`}
+              title="Close tab"
+              className="group/close absolute right-2 grid size-5 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-1 focus-visible:outline-ring"
+              onClick={() => void closeRequestTab(tab.requestId)}
+            >
+              {tab.dirty && (
+                <span className="absolute size-2 rounded-full bg-primary group-hover:opacity-0 group-focus-visible/close:opacity-0" />
+              )}
               <X
-                className="absolute size-3 opacity-0 group-hover:opacity-100"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  void closeRequestTab(tab.requestId);
-                }}
+                className={cn(
+                  "size-3.5",
+                  (!active || tab.dirty) &&
+                    "opacity-0 group-hover:opacity-100 group-focus-visible/close:opacity-100",
+                )}
               />
-            </span>
-          </button>
+            </button>
+          </div>
         );
       })}
     </div>

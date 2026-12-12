@@ -42,13 +42,10 @@ function createSearchPanel(view: EditorView) {
   const dom = document.createElement("div");
   dom.className = "cm-search cm-panel";
 
-  const icon = document.createElement("span");
-  icon.className = "cm-search-icon";
-  icon.textContent = "⌕";
-
   const input = document.createElement("input");
   input.className = "cm-textfield";
   input.placeholder = "Find in response";
+  input.setAttribute("aria-label", "Find in response");
   input.setAttribute("main-field", "true");
   input.setAttribute("name", "search");
   input.spellcheck = false;
@@ -75,7 +72,7 @@ function createSearchPanel(view: EditorView) {
   closeBtn.setAttribute("aria-label", "Close");
   closeBtn.textContent = "×";
 
-  dom.append(icon, input, counter, prevBtn, nextBtn, closeBtn);
+  dom.append(input, counter, prevBtn, nextBtn, closeBtn);
 
   input.addEventListener("input", () => {
     view.dispatch({
@@ -156,14 +153,14 @@ const editorTheme = EditorView.theme(
     },
     "&.cm-focused": { outline: "none" },
     ".cm-scroller": {
-      fontFamily:
-        "ui-monospace, SFMono-Regular, Menlo, Monaco, 'Cascadia Mono', 'Roboto Mono', Consolas, 'Liberation Mono', 'Courier New', monospace",
-      lineHeight: "1.5",
+      fontFamily: "var(--app-mono)",
+      lineHeight: "20px",
     },
     ".cm-content": {
       padding: "8px 0",
       caretColor: "var(--app-accent)",
     },
+    ".cm-line": { padding: "0 8px" },
     ".cm-gutters": {
       background: "transparent",
       borderRight: "1px solid var(--app-line)",
@@ -209,18 +206,14 @@ const editorTheme = EditorView.theme(
       alignItems: "center",
       gap: "2px",
       padding: "3px 4px 3px 8px",
-      background: "color-mix(in srgb, var(--app-panel) 95%, transparent)",
+      background: "var(--app-panel)",
       border: "1px solid var(--app-line)",
-      borderRadius: "6px",
-      backdropFilter: "blur(6px)",
+      borderRadius: "var(--app-radius)",
       boxShadow: "0 4px 12px rgb(0 0 0 / 0.25)",
       font: "inherit",
     },
-    ".cm-panel.cm-search .cm-search-icon": {
-      color: "var(--app-dim)",
-      fontSize: "13px",
-      lineHeight: "1",
-      paddingRight: "4px",
+    ".cm-panel.cm-search:focus-within": {
+      borderColor: "var(--app-accent)",
     },
     ".cm-panel.cm-search input.cm-textfield": {
       width: "200px",
@@ -230,8 +223,7 @@ const editorTheme = EditorView.theme(
       background: "transparent",
       border: "none",
       color: "var(--app-text)",
-      fontFamily:
-        "ui-monospace, SFMono-Regular, Menlo, Monaco, 'Cascadia Mono', 'Roboto Mono', Consolas, monospace",
+      fontFamily: "var(--app-mono)",
       fontSize: "12px",
       outline: "none",
     },
@@ -330,15 +322,14 @@ export function ResponseViewer({
   return (
     <div className="relative h-full min-h-0">
       <div ref={containerRef} className="h-full min-h-0" />
-      {sending ? <Overlay>Sending request</Overlay> : null}
-    </div>
-  );
-}
-
-function Overlay({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="pointer-events-none absolute inset-0 grid place-items-start p-3 font-mono text-xs leading-5 text-[var(--app-dim)]">
-      {children}
+      {sending ? (
+        <div
+          role="status"
+          className="pointer-events-none absolute inset-0 grid place-items-center bg-background/85 text-xs text-muted-foreground"
+        >
+          Sending request
+        </div>
+      ) : null}
     </div>
   );
 }

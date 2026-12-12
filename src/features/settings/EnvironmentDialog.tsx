@@ -163,6 +163,7 @@ export function EnvironmentDialog({
                 >
                   <input
                     type="checkbox"
+                    className="size-3.5 shrink-0 accent-primary"
                     disabled={saving}
                     checked={selected.has(v.key)}
                     onChange={(event) => {
@@ -172,7 +173,7 @@ export function EnvironmentDialog({
                       setSelected(next);
                     }}
                   />
-                  <span className="min-w-0 break-all">
+                  <span className="app-mono min-w-0 wrap-anywhere">
                     {v.key}
                     <span className="block text-[var(--app-dim)]">
                       {isMasked(
@@ -212,7 +213,10 @@ export function EnvironmentDialog({
             </>
           )}
           {!reviewed && (
-            <div role="alert" className="text-xs text-destructive">
+            <div
+              role="alert"
+              className="grid justify-items-start gap-2 text-xs text-destructive"
+            >
               A checked value changed. Review the current values before
               publishing.
               <Button

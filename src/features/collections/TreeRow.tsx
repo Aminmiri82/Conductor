@@ -1,11 +1,11 @@
-import { type DragEvent, memo, useEffect, useRef } from "react";
 import {
-  ChevronDown,
-  ChevronRight,
-  FileJson,
-  Folder,
-  FolderOpen,
-} from "lucide-react";
+  type DragEvent,
+  type KeyboardEvent,
+  memo,
+  useEffect,
+  useRef,
+} from "react";
+import { ChevronDown, ChevronRight, Folder, FolderOpen } from "lucide-react";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -49,6 +49,14 @@ type TreeRowProps = {
   performDrop: () => Promise<void>;
 };
 
+function activateRow(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    event.currentTarget.click();
+  }
+}
+
 // Every prop is a primitive, a node object that keeps its identity until it
 // changes, or a callback that is stable across renders, so a scroll or a drag
 // only re-renders the rows whose own state changed.
@@ -88,7 +96,7 @@ export const TreeRow = memo(function TreeRow({
     return () => window.clearTimeout(id);
   }, [isFolder, node.id, onOpenFolder, open, showInto]);
 
-  const indent = 8 + depth * 13;
+  const indent = 4 + depth * 16;
   const lineInset = indent + 2;
 
   function onDragStart(event: DragEvent<HTMLDivElement>) {
@@ -140,6 +148,10 @@ export const TreeRow = memo(function TreeRow({
           <div
             role="button"
             tabIndex={0}
+            aria-expanded={isFolder ? open : undefined}
+            aria-current={active || undefined}
+            title={node.name}
+            onKeyDown={activateRow}
             data-sidebar-request-id={
               node.kind === "request" ? node.requestId : undefined
             }
@@ -149,10 +161,11 @@ export const TreeRow = memo(function TreeRow({
             onDragOver={onDragOver}
             onDrop={onDrop}
             className={cn(
-              "group relative flex h-7 w-full select-none items-center gap-1.5 pr-1 text-left text-xs text-[var(--app-dim)] transition-colors",
-              "hover:bg-[var(--app-panel-2)] hover:text-[var(--app-text)]",
-              active &&
-                "bg-[color-mix(in_oklab,var(--app-accent)_14%,transparent)] text-[var(--app-text)] ring-1 ring-[color-mix(in_oklab,var(--app-accent)_28%,transparent)]",
+              "relative flex h-full w-full select-none items-center gap-1.5 pr-2 text-left text-sm focus-visible:outline-1 focus-visible:outline-ring",
+              isFolder && "font-medium",
+              active
+                ? "bg-accent text-accent-foreground"
+                : "text-foreground/85 hover:bg-secondary hover:text-foreground",
               isDragging && "opacity-40",
               showInto &&
                 "bg-[color-mix(in_oklab,var(--app-accent)_10%,transparent)] text-[var(--app-text)] ring-1 ring-[var(--app-accent)]",
@@ -168,38 +181,34 @@ export const TreeRow = memo(function TreeRow({
             }}
           >
             {isFolder ? (
-              open ? (
-                <ChevronDown className="size-3.5 shrink-0" />
-              ) : (
-                <ChevronRight className="size-3.5 shrink-0" />
-              )
+              <span className="flex w-11 shrink-0 items-center justify-between px-1 text-muted-foreground">
+                {open ? (
+                  <ChevronDown className="size-3.5" />
+                ) : (
+                  <ChevronRight className="size-3.5" />
+                )}
+                {open ? (
+                  <FolderOpen className="size-4" />
+                ) : (
+                  <Folder className="size-4" />
+                )}
+              </span>
             ) : (
-              <span className="w-3.5 shrink-0" />
-            )}
-            {isFolder ? (
-              open ? (
-                <FolderOpen className="size-3.5 shrink-0 text-[var(--app-accent)] opacity-80" />
-              ) : (
-                <Folder className="size-3.5 shrink-0 text-[var(--app-accent)] opacity-70" />
-              )
-            ) : (
-              <FileJson className="size-3.5 shrink-0 text-[var(--app-dim)]" />
-            )}
-            {!isFolder ? (
               <span
-                className="method-badge app-mono w-10 shrink-0 px-1 py-0.5 text-center text-[10px] font-bold leading-none"
+                title={node.method}
+                className="method-badge app-mono min-w-11 max-w-16 shrink-0 truncate px-1 text-center text-[10px] font-semibold leading-4"
                 data-method={node.method}
               >
                 {node.method}
               </span>
-            ) : null}
+            )}
             {renaming ? (
               <input
                 data-rename-input
                 autoFocus
                 defaultValue={node.name}
                 aria-label="Folder name"
-                className="h-5 min-w-0 flex-1 border border-[var(--app-accent)] bg-[var(--app-panel-2)] px-1 text-xs text-[var(--app-text)] outline-none"
+                className="h-5 min-w-0 flex-1 border border-[var(--app-accent)] bg-[var(--app-panel-2)] px-1 text-sm text-foreground outline-none"
                 style={{ borderRadius: "var(--app-radius)" }}
                 onFocus={(event) => event.currentTarget.select()}
                 onClick={(event) => event.stopPropagation()}

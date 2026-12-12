@@ -89,9 +89,14 @@ export function AppShell() {
       />
 
       {error ? (
-        <div className="flex h-9 shrink-0 items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-3 text-xs text-destructive">
-          <AlertCircle className="size-4" />
-          <span className="min-w-0 flex-1 truncate">{error}</span>
+        <div
+          role="alert"
+          className="flex min-h-9 shrink-0 items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1 text-xs text-destructive"
+        >
+          <AlertCircle className="size-4 shrink-0" />
+          <span className="app-scroll max-h-20 min-w-0 flex-1 overflow-auto wrap-anywhere whitespace-pre-line">
+            {error}
+          </span>
           <Button
             variant="ghost"
             size="sm"

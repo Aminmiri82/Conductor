@@ -12,6 +12,7 @@ import {
   CellInput,
   CheckboxCell,
   HeaderRow,
+  TableFrame,
   Row,
 } from "@/components/EditableTable";
 import { openSettings } from "@/features/shell/openSettings";
@@ -97,9 +98,6 @@ const scopeOptions = [
   ["collection", "Collection"],
   ["global", "Global"],
 ] as const satisfies readonly (readonly [VariableScope, string])[];
-
-const columns =
-  "grid-cols-[24px_minmax(80px,.8fr)_106px_minmax(178px,1.5fr)_36px_80px]";
 
 type Session = {
   stored: ScopedVariables;
@@ -302,9 +300,12 @@ const VariableEditor = memo(function VariableEditor({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-[var(--app-line)] px-4 py-1.5 text-xs">
-        <div className="flex min-w-0 flex-1 items-center gap-1 text-[var(--app-dim)]">
-          <span className="truncate" title={activeEnvironment?.name}>
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-1.5 text-xs">
+        <div className="flex min-w-0 flex-[1_1_10rem] items-center gap-1 text-muted-foreground">
+          <span
+            className="truncate font-medium text-foreground"
+            title={activeEnvironment?.name}
+          >
             {activeEnvironment?.name ?? "No environment"}
           </span>
           <span className="shrink-0">
@@ -331,19 +332,22 @@ const VariableEditor = memo(function VariableEditor({
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <div className="p-4">
-          <div className="overflow-x-auto border border-[var(--app-line)] bg-[var(--app-panel)]">
-            <HeaderRow columns={columns} className="h-9">
+          <TableFrame className="grid grid-cols-[28px_minmax(80px,.8fr)_116px_minmax(120px,1.5fr)_36px_auto]">
+            <HeaderRow columns="grid-cols-subgrid" className="col-span-full">
               <div>
                 <span className="sr-only">Enabled</span>
               </div>
-              <div>Key</div>
-              <div>Scope</div>
-              <div>Value</div>
+              <div className="px-2">Key</div>
+              <div className="px-1">Scope</div>
+              <div className="px-2">Value</div>
               <div>Mask</div>
               <div />
             </HeaderRow>
             {!shown ? (
-              <p role="status" className="p-3 text-xs">
+              <p
+                role="status"
+                className="col-span-full p-3 text-xs text-muted-foreground"
+              >
                 {loadError ?? "Loading variables…"}
               </p>
             ) : rows.length ? (
@@ -354,8 +358,8 @@ const VariableEditor = memo(function VariableEditor({
                 return (
                   <Row
                     key={row.key}
-                    columns={columns}
-                    className="focus-within:bg-[var(--app-panel-2)]"
+                    columns="grid-cols-subgrid"
+                    className="col-span-full"
                   >
                     {row.origin === "missingSecret" && !row.value ? (
                       <div />
@@ -387,7 +391,7 @@ const VariableEditor = memo(function VariableEditor({
                     >
                       <SelectTrigger
                         aria-label={`Scope for ${row.key}`}
-                        className="h-8 w-full min-w-0 gap-0.5 rounded-none border-0 bg-transparent px-1 text-xs shadow-none focus:ring-0"
+                        className="h-8 w-full min-w-0 gap-0.5 rounded-none border-0 bg-transparent px-1 text-xs shadow-none focus-visible:ring-inset dark:bg-transparent"
                       >
                         <SelectValue />
                       </SelectTrigger>
@@ -404,7 +408,7 @@ const VariableEditor = memo(function VariableEditor({
                       </SelectContent>
                     </Select>
                     <CellInput
-                      className="px-1.5 md:text-xs"
+                      className="truncate px-2 focus:text-clip"
                       value={row.value}
                       aria-label={`Value for ${row.key}`}
                       type={masked ? "password" : "text"}
@@ -454,11 +458,11 @@ const VariableEditor = memo(function VariableEditor({
                 );
               })
             ) : (
-              <div className="px-3 py-8 text-center text-xs text-[var(--app-dim)]">
+              <div className="col-span-full px-3 py-8 text-center text-xs text-[var(--app-dim)]">
                 No {"{{variables}}"} found in this request.
               </div>
             )}
-          </div>
+          </TableFrame>
         </div>
       </ScrollArea>
       {sharedEdit ? (

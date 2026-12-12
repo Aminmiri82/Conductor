@@ -22,6 +22,7 @@ import {
 import {
   CellInput,
   CheckboxCell,
+  HeaderRow,
   Row,
   TableFrame,
 } from "@/components/EditableTable";
@@ -88,9 +89,6 @@ import {
 
 const pickerClass =
   "h-8 w-44 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs";
-
-const outlineButton =
-  "h-8 gap-1.5 border border-[var(--app-line)] px-2.5 text-xs text-[var(--app-dim)]";
 
 /**
  * The table being edited: what is stored for its target (`saved`) and what
@@ -646,21 +644,31 @@ export function VariablesPane({
   const newVariableButton = (
     <Button
       variant="ghost"
-      className="h-7 shrink-0 gap-1 border border-[var(--app-line)] px-2 text-xs text-[var(--app-dim)]"
+      className="h-7 shrink-0 gap-1 border border-input px-2 text-xs text-foreground/85"
       title="New variable (⌘N)"
       aria-label="New variable"
       onClick={addVariable}
     >
-      <Plus className="size-3.5" /> Variable <Kbd>⌘N</Kbd>
+      <Plus className="size-4" /> Variable <Kbd>⌘N</Kbd>
     </Button>
   );
 
   const table = target ? (
     <TableFrame className="bg-[var(--app-panel)]">
       <div
-        className="grid grid-cols-[24px_minmax(0,.8fr)_minmax(0,1.4fr)_auto]"
+        className="grid min-w-72 grid-cols-[24px_minmax(0,.8fr)_minmax(0,1.4fr)_auto]"
         onBlur={() => void flush()}
       >
+        {variables.length > 0 && (
+          <HeaderRow columns="grid-cols-subgrid" className="col-span-full">
+            <span>
+              <span className="sr-only">Enabled</span>
+            </span>
+            <span className="px-2">Key</span>
+            <span className="px-2">Value</span>
+            <span />
+          </HeaderRow>
+        )}
         {variables.map((variable, index) => {
           const duplicate = duplicates.has(variable.key.trim());
           const masked = isMasked(
@@ -674,7 +682,7 @@ export function VariablesPane({
             <Row
               key={index}
               columns="grid-cols-subgrid"
-              className="col-span-full focus-within:bg-[var(--app-panel-2)] hover:bg-[var(--app-panel-2)]"
+              className="col-span-full"
             >
               {unfilled ? (
                 <div />
@@ -768,7 +776,7 @@ export function VariablesPane({
         })}
       </div>
       {variables.length ? null : (
-        <div className="flex h-9 items-center px-3 text-xs text-[var(--app-dim)]">
+        <div className="px-3 py-8 text-center text-xs text-muted-foreground">
           No variables yet. Press <Kbd>⌘N</Kbd> to add one.
         </div>
       )}
@@ -779,7 +787,7 @@ export function VariablesPane({
     <div>
       <SectionTitle
         title="Variables"
-        sub="Environment overrides collection, then globals. Masking only changes what you see on this device."
+        sub="Environment values override collection values, which override globals. Masking only affects this device."
       />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Segmented
@@ -871,7 +879,7 @@ export function VariablesPane({
         </>
       ) : null}
       {scope !== "global" && !collections.length ? (
-        <div className="text-xs text-[var(--app-dim)]">
+        <div className="border-t px-4 py-12 text-center text-sm text-muted-foreground">
           Create or import a collection to add collection and environment
           variables.
         </div>
@@ -926,7 +934,7 @@ export function VariablesPane({
                   aria-label="Import environment"
                   onClick={() => environmentInputRef.current?.click()}
                 >
-                  <Upload className="size-3.5" />
+                  <Upload className="size-4" />
                 </Button>
               }
             />
@@ -952,13 +960,14 @@ export function VariablesPane({
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-7 shrink-0 border border-[var(--app-line)] text-[var(--app-dim)]"
+                        variant="outline"
+                        size="icon-sm"
+                        className="text-muted-foreground"
+                        aria-label="More environment actions"
                         data-environment-actions=""
                         title="More environment actions"
                       >
-                        <Ellipsis className="size-3.5" />
+                        <Ellipsis className="size-4" />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
@@ -1014,30 +1023,27 @@ export function VariablesPane({
             ) : null}
           </div>
         ) : (
-          <div className="text-xs text-[var(--app-dim)]">
-            <div>
+          <div className="border-t px-4 py-12 text-center text-sm">
+            <div className="font-medium wrap-anywhere">
               {selectedCollectionName ?? "This collection"} has no environments
               yet.
             </div>
-            <div className="mt-3 flex gap-2">
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
               <Button
-                variant="ghost"
-                className={outlineButton}
                 onClick={(event) => {
                   event.currentTarget.focus();
                   void createEnvironment();
                 }}
               >
-                <Plus className="size-3.5" />
+                <Plus className="size-4" />
                 New environment
                 <Kbd>⌘⇧N</Kbd>
               </Button>
               <Button
-                variant="ghost"
-                className={outlineButton}
+                variant="outline"
                 onClick={() => environmentInputRef.current?.click()}
               >
-                <Upload className="size-3.5" />
+                <Upload className="size-4" />
                 Import
                 <Kbd>⌘I</Kbd>
               </Button>
@@ -1092,5 +1098,5 @@ function focusedVariableIndex() {
 }
 
 function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="mx-1 text-[10px] opacity-60">{children}</kbd>;
+  return <kbd className="app-mono mx-0.5 text-xs opacity-80">{children}</kbd>;
 }
