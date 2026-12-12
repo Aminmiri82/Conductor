@@ -1,0 +1,57 @@
+[package]
+name = "conductor"
+version = "0.1.15"
+description = "A lightweight, fast desktop API client"
+authors = ["Yara Miri"]
+edition = "2021"
+
+[lib]
+name = "conductor_lib"
+
+[features]
+agent = []
+perf-harness = []
+
+[dependencies]
+dirs = "6"
+base64 = "0.22"
+semver = "1"
+tempfile = "3"
+minisign-verify = "0.3"
+regex = "1"
+form_urlencoded = "1"
+anyhow = "1"
+async-channel = "2"
+# Match gpui-component's Zed source exactly so Cargo unifies their types.
+# Cargo.lock pins Zed at 1d217ee3. Update together and rerun the typing scenario.
+gpui = { git = "https://github.com/zed-industries/zed" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
+gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "b3273963e99fda5cc236553cfd8181814e7553d6", default-features = false }
+gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", rev = "b3273963e99fda5cc236553cfd8181814e7553d6" }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+bytes = "1"
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+tokio = { version = "1.52.2", features = ["full"] }
+tokio-util = { version = "0.7.17", features = ["io"] }
+thiserror = "2.0.18"
+uuid = { version = "1.23.1", features = ["v4"] }
+chrono = "0.4.44"
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+reqwest = { version = "0.13", default-features = false, features = ["form", "json", "multipart", "query", "rustls-no-provider", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+[dev-dependencies]
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tokio = { version = "1.52.2", features = ["net"] }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = "symbols"
+
+lto = "thin"
+opt-level = "s"
+codegen-units = 1

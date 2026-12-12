@@ -1,5 +1,3 @@
-# LF everywhere, including Windows checkouts: prettier and the bindings check
-# compare text with LF line endings.
 * text=auto eol=lf
 *.ico binary
 *.icns binary

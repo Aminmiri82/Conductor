@@ -1,68 +1,85 @@
 ---
 title: Releases
-description: Bot-maintained release PRs, Mac, Windows, and Linux draft builds, and signed updates.
+description: Release PRs, native packages for macOS, Windows and Linux, and signed updates.
 ---
 
-# Releases
+Conductor has existing installations on three platforms. A release must let
+those clients find their installer, verify it with the key they already trust
+and reopen their existing database. Publishing is a separate manual step so
+an incomplete draft stays invisible to those clients.
 
-A bot maintains release notes and versions. Merging a feature PR updates the
-open release PR; merging the release PR builds a draft. Publishing that draft
-is a deliberate, manual step. The [releasing skill](../../.agents/skills/releasing/SKILL.md)
-has the step-by-step commands.
+## Release PRs
 
-## Release Notes Come From PR Titles
+[Release Please](https://github.com/googleapis/release-please) generates the
+changelog from conventional commits. Use a descriptive PR title such as
+`fix(mac): keep agent verification isolated` and squash-merge with that title.
+Before 1.0, features and fixes bump the patch version. Breaking changes bump
+the minor version. Leave the changelog and release description to the bot.
 
-[Release Please](https://github.com/googleapis/release-please) builds the
-changelog from conventional commit messages, with no AI reading the code, so
-accurate titles are the only source of accurate notes. Use titles that describe
-the resulting behavior, such as `fix(mac): keep agent verification isolated`,
-and squash-merge with that title. Direct commits need conventional messages
-too. Do not edit the generated `CHANGELOG.md` or release description by hand.
+The [Release PR workflow](../../.github/workflows/release-please.yml) updates
+a release PR after a merge to main and dispatches
+[Checks](../../.github/workflows/checks.yml) on that branch. The dispatched
+`release-pr` job checks the changed files and
+[version agreement](../../scripts/release/check-version.ts). The bot's
+`pull_request` run skips those jobs.
 
-Before 1.0, features and fixes bump the patch version, and breaking changes
-bump the minor version.
+## Packages And Drafts
 
-## Publishing
+Merging the release PR starts the
+[Release workflow](../../.github/workflows/release.yml) on the tagged commit.
+Three read-only build jobs compile the Rust binary with the locked dependencies.
+They stage packages as workflow artifacts so only the final job needs the
+update-signing secret.
 
-A merged release PR runs the [Release workflow](../../.github/workflows/release.yml),
-which builds a **draft** release with the Mac DMG, the Windows `-setup.exe`,
-the Linux `.deb` and `.AppImage`, and the signed updater files. The three
-builds run in parallel and do not repeat `pnpm check`, since the same code
-already passed it on its PR and on `main`. None of them writes `latest.json`:
-parallel jobs rewriting one file would drop a platform. A final `updater` job
-writes it once from the draft's assets and signatures with
-[`scripts/release/updater-json.ts`](../../scripts/release/updater-json.ts), and fails if any
-platform is missing. It then deletes the separate `.sig` assets, since
-`latest.json` carries every signature, and users only see the installers. If
-that deletion fails partway, re-dispatch the Release workflow for the tag:
-re-running only the `updater` job would find some signatures already gone. A draft without a platform's `latest.json` entry would
-leave those users without updates, so a failed job means the draft is not
-ready to publish.
+| Platform | Installer | In-app update |
+| --- | --- | --- |
+| [Apple Silicon](../../scripts/release/mac.sh) | DMG | An app archive replaces the writable installed bundle with an atomic exchange |
+| [Windows x86-64](../../scripts/release/windows.nsi) | Per-user NSIS setup | Setup opens and prompts if Conductor still holds the executable |
+| [Linux x86-64](../../scripts/release/linux.sh) | AppImage or Debian package | The AppImage is replaced in place, or `pkexec` asks for permission to install the Debian package with `dpkg` |
 
-The release PR itself gets a light check: the dispatched
-[Checks](../../.github/workflows/checks.yml) run confirms it only changes
-version files and that every version agrees. The bot's own `pull_request` run
-skips all jobs, so there is one run to wait on.
+Linux builds target Ubuntu 22.04 to keep the glibc requirement low. The
+AppImage tooling and runtime are pinned by checksum. Linux still needs
+graphics drivers. If Debian authorization is unavailable, install the new
+`.deb` with the system package manager.
 
-On Linux, only the AppImage updates in place. A `.deb` install is updated by
-installing the next release's `.deb`. The Linux build runs on the oldest
-supported Ubuntu (22.04), because a binary built against a newer glibc does not
-start on older systems. Inspect the draft and its assets before publishing it as the
-latest release; never publish an empty or failed draft. The app only sees an
-update once the release is published, and it checks only when the user asks.
+The final job [signs and verifies](../../scripts/release/sign.sh) four update
+artifacts and uploads all five downloads to the draft. It generates
+[latest.json](../../scripts/release/updater-json.ts) once from the uploaded
+asset URLs and the local signatures. Both the original and installer-specific
+platform keys stay in the manifest for older clients. A missing installer,
+duplicate installer or blank signature blocks the manifest.
 
-If a build fails, run the **Release** workflow manually with the existing
-draft tag (for example `app-v0.1.3`). It rebuilds that tag's commit and refuses
-to overwrite a published release.
+Inspect the draft and follow the [releasing skill](../../.agents/skills/releasing/SKILL.md)
+before publishing. To retry a failed build, dispatch Release with the draft's
+existing tag, for example `app-v0.1.15`. The workflow refuses a published
+release or a tag that disagrees with the draft.
 
-## Signing
+## Trust And Installation
 
-Tauri's update-signing key is separate from Apple and Windows code signing. Its private key
-lives outside the repository and in the `TAURI_SIGNING_PRIVATE_KEY` Actions
-secret; never print or commit it. Apple signing is ad hoc, not notarized, so
-macOS blocks a downloaded DMG's first launch, while in-app updates are not
-blocked. The Windows installer is not code signed either, so SmartScreen
-warns on its first run. See [Tauri's updater documentation](https://v2.tauri.app/plugin/updater/#signing-updates).
+The Actions secret `TAURI_SIGNING_PRIVATE_KEY` retains its existing name and
+base64-encoded [Minisign](https://jedisct1.github.io/minisign/) key file.
+Keep it out of builds, logs and source control. The corresponding
+[public key](../../native/updater.pub) ships with Conductor. Apple signing is
+ad hoc without notarization, and Windows setup has no Authenticode signature.
+Users may see a platform warning on first launch.
 
-Updates keep the release data directory, and the app upgrades its database on
-launch (see [Storage](../01-architecture/03-storage.md)).
+The [native updater](../../native/src/updater.rs) checks only on request in
+Settings. It reads the published latest manifest and streams the selected
+installer into a temporary directory. The manifest alone cannot establish
+that the installer matches the advertised release. The verified signature
+must also cover the matching version and platform in its trusted comment.
+Save open work before installing, then quit and reopen Conductor. The database
+stays in the [existing application data directory](../01-architecture/03-storage.md).
+
+Agent and perf builds check only `http://127.0.0.1:18765/latest.json`.
+Downloads must come from the same origin. These builds disable proxies and
+redirects for updates and stop at signature verification.
+
+## Local Checks
+
+Run `node scripts/release/check-version.ts`, `node --test scripts/release/updater-json.test.ts`
+and `cargo test --manifest-path native/Cargo.toml --bin conductor updater::`.
+The Rust tests exercise a signed fixture without a production secret. The
+macOS and Linux packaging scripts accept an executable path and output
+directory. With no arguments they use the native release build and write to
+`native/target/packages`. Packaging does not launch Conductor.

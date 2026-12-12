@@ -4,7 +4,7 @@
 //
 //   node scripts/perf/harness.ts run [--scenario name]... [--runs 5]
 //       [--warmup 1] [--quick] [--long-idle-ms 600000] [--out file]
-//       [--skip-build]
+//       [--skip-build] [--debug --quick]
 //   node scripts/perf/harness.ts list
 //   node scripts/perf/harness.ts compare <before.json> <after.json> [--markdown]
 //
@@ -16,11 +16,11 @@
 //       [--long-idle-ms 600000]
 //
 // `run` builds a release app with the `perf-harness` feature (its own name,
-// identifier, and target dir, so it never touches the real app or its data),
+// identifier, and bundle, so it never touches the real app or its data),
 // then launches it once per scenario and run, each on a throwaway data
 // directory against a local echo server. Scenarios live in
-// src/app/perf/scenarios/. A warm-up run is measured and thrown away, and
-// every result is saved under src-tauri/target/perf-harness/results/.
+// scripts/perf/scenarios/. A warm-up run is measured and thrown away, and
+// every result is saved under native/target/perf-harness/results/.
 //
 // `ab` runs two builds alternately on one machine (base, head, head, base,
 // ...), so drift and heat land on both sides. `compare` calls a change real
@@ -36,7 +36,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
-  statSync,
+  copyFileSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
@@ -44,9 +44,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import type { FixtureName } from "../../src/app/perf/fixtures.ts";
+import { launch, type Scenario } from "./runtime.ts";
 import {
-  ROLES,
   SCHEMA,
   comparisonMarkdown,
   comparisonText,
@@ -58,7 +57,6 @@ import {
   textTable,
   toMetrics,
   valuesOf,
-  type Checkpoint,
   type Machine,
   type Metrics,
   type Result,
@@ -66,26 +64,13 @@ import {
   type Stamp,
 } from "./harness-results.ts";
 
-// Must match PROTOCOL in src-tauri/src/perf_harness.rs.
-const PROTOCOL = 1;
 const here = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const productName = "Conductor Perf Harness";
-// How long a launch may record nothing, on top of one long idle, before it
-// counts as hung.
-const SCENARIO_TIMEOUT_MS = 5 * 60_000;
 const SETTINGS = { settleMs: 3000, idleMs: 15_000, longIdleMs: 10 * 60_000 };
 const QUICK_SETTINGS = { settleMs: 500, idleMs: 3000, longIdleMs: 3000 };
-// What goes into a build, so editing docs or this script does not make the
+// What goes into a build, so editing unrelated docs does not make the
 // last build look stale.
-const APP_SOURCES = [
-  "src",
-  "src-tauri",
-  "index.html",
-  "package.json",
-  "pnpm-lock.yaml",
-  "vite.config.ts",
-  "tsconfig.json",
-];
+const APP_SOURCES = ["native/src", "native/Cargo.toml", "native/Cargo.lock", "scripts/perf"];
 
 const [command, ...rest] = process.argv.slice(2);
 const { values: options, positionals } = parseArgs({
@@ -95,6 +80,7 @@ const { values: options, positionals } = parseArgs({
     scenario: { type: "string", multiple: true },
     runs: { type: "string" },
     warmup: { type: "string" },
+    debug: { type: "boolean", default: false },
     quick: { type: "boolean", default: false },
     "long-idle-ms": { type: "string" },
     out: { type: "string" },
@@ -123,25 +109,6 @@ type LocalApp = {
 type LoadedScenario = Awaited<ReturnType<typeof loadScenarios>>[number];
 // What this script measures with; a result file's `Settings` may be older.
 type RunSettings = ReturnType<typeof settingsFromOptions>;
-// The parts of a scenario module the harness reads. Not `Scenario` from
-// scenario.ts, whose `ctx` type would pull the app's stores into this
-// program; loadScenarios checks the module at runtime instead.
-type ScenarioModule = {
-  default?: {
-    description: string;
-    fixtures: readonly FixtureName[];
-    prepare?: unknown;
-    run?: unknown;
-  };
-};
-// The JSON lines the app writes; see `append` in perf_harness.rs. Apps from
-// before the protocol existed write no `protocol`.
-type OutputLine =
-  | { pid: number; protocol?: number }
-  | { startupMs: number }
-  | Checkpoint
-  | { error: string };
-
 const commands: Partial<Record<string, () => Promise<void> | void>> = {
   run,
   build,
@@ -149,10 +116,12 @@ const commands: Partial<Record<string, () => Promise<void> | void>> = {
   list,
   compare,
 };
+if (options.debug && command !== "run") {
+  console.error("--debug is only supported for run --quick");
+  process.exit(2);
+}
 if (!commands[command]) {
-  console.error(
-    "usage: harness.ts run|list|compare|build|ab (see the header comment)",
-  );
+  console.error("usage: harness.ts run|list|compare|build|ab (see the header comment)");
   process.exit(2);
 }
 if (["run", "build", "ab"].includes(command) && process.platform !== "darwin") {
@@ -167,6 +136,8 @@ try {
 }
 
 async function run() {
+  if (options.debug && !options.quick) throw Error("--debug requires --quick");
+  if (options.debug) console.warn("Debug smoke test. Do not compare these results.");
   let app;
   if (options.app) {
     // A build from `build --app-out`, measured as it is.
@@ -181,8 +152,7 @@ async function run() {
   warnAboutPower();
   const runs = [];
   for (let index = -settings.warmup; index < settings.runs; index++) {
-    const label =
-      index < 0 ? "Warm-up run" : `Run ${index + 1} of ${settings.runs}`;
+    const label = index < 0 ? "Warm-up run" : `Run ${index + 1} of ${settings.runs}`;
     runs.push(await measureRun(app, scenarios, settings, label));
   }
   const result = makeResult(app, settings, runs.slice(settings.warmup));
@@ -191,7 +161,7 @@ async function run() {
     options.out ??
     join(
       here,
-      "src-tauri/target/perf-harness/results",
+      "native/target/perf-harness/results",
       `${fileStamp()}-${app.stamp.sha.slice(0, 7)}.json`,
     );
   save(out, result);
@@ -204,7 +174,7 @@ async function build() {
   const app = defaultApp(root);
   await buildApp(root, app);
   const out = resolve(options["app-out"]);
-  rmSync(out, { recursive: true, force: true });
+  if (existsSync(out)) throw Error("Build destination already exists: " + out);
   execFileSync("ditto", [app.bundle, out]);
   writeFileSync(stampPath(out), readFileSync(stampPath(app.bundle)));
   console.log(`Copied the build to ${out}`);
@@ -236,14 +206,7 @@ async function ab() {
     const order = index % 2 === 0 ? [0, 1] : [1, 0];
     for (const side of order) {
       const label = `${side ? "Head" : "Base"} ${index < 0 ? "warm-up" : `run ${index + 1} of ${settings.runs}`}`;
-      runs[side].push(
-        await measureRun(
-          sides[side].app,
-          sides[side].scenarios,
-          settings,
-          label,
-        ),
-      );
+      runs[side].push(await measureRun(sides[side].app, sides[side].scenarios, settings, label));
     }
   }
   const results = sides.map(({ app }, side) =>
@@ -261,48 +224,29 @@ async function list() {
 
 function compare() {
   const [beforePath, afterPath] = positionals;
-  if (!beforePath || !afterPath)
-    throw new Error("compare needs <before.json> <after.json>");
+  if (!beforePath || !afterPath) throw new Error("compare needs <before.json> <after.json>");
   const [before, after] = [beforePath, afterPath].map(load);
   if (options.markdown) console.log(comparisonMarkdown(before, after));
   else console.log(comparisonText(before, after));
 }
 
-// Imports each scenario file in Node (it strips the types), which is why
-// scenario files import only ../scenario.ts and ../fixtures.ts.
 async function loadScenarios(root: string) {
-  const directory = join(root, "src/app/perf/scenarios");
-  const files = readdirSync(directory)
-    .filter((file) => file.endsWith(".ts"))
-    .sort();
-  const { fixtures }: typeof import("../../src/app/perf/fixtures.ts") =
-    await import(pathToFileURL(join(root, "src/app/perf/fixtures.ts")).href);
+  const directory = join(root, "scripts/perf/scenarios");
+  const { fixtures }: typeof import("./fixtures.ts") = await import(
+    pathToFileURL(join(root, "scripts/perf/fixtures.ts")).href
+  );
   return Promise.all(
-    files.map(async (file) => {
-      const name = basename(file, ".ts");
-      let scenario: ScenarioModule["default"];
-      try {
-        ({ default: scenario } = (await import(
+    readdirSync(directory)
+      .filter((file) => file.endsWith(".ts"))
+      .sort()
+      .map(async (file) => {
+        const name = basename(file, ".ts");
+        const { default: scenario }: { default: Scenario } = await import(
           pathToFileURL(join(directory, file)).href
-        )) as ScenarioModule);
-      } catch (error) {
-        throw new Error(
-          `could not import scenario ${name} (${(error as Error).message}). Scenario files may import only ../scenario.ts and ../fixtures.ts.`,
-          { cause: error },
         );
-      }
-      if (typeof scenario?.run !== "function")
-        throw new Error(
-          `scenario ${name} must default-export defineScenario({ ... })`,
-        );
-      return {
-        name,
-        description: scenario.description,
-        fixtures: scenario.fixtures,
-        prepares: typeof scenario.prepare === "function",
-        generators: fixtures,
-      };
-    }),
+        if (typeof scenario?.run !== "function") throw Error("No run function in " + name);
+        return { name, ...scenario, generators: fixtures };
+      }),
   );
 }
 
@@ -320,13 +264,9 @@ function selectScenarios(available: LoadedScenario[]) {
 }
 
 function settingsFromOptions() {
-  const count = (
-    name: "runs" | "warmup" | "long-idle-ms",
-    fallback: number,
-  ) => {
+  const count = (name: "runs" | "warmup" | "long-idle-ms", fallback: number) => {
     const value = Number(options[name] ?? fallback);
-    if (!Number.isInteger(value) || value < 0)
-      throw new Error(`--${name} must be a whole number`);
+    if (!Number.isInteger(value) || value < 0) throw new Error(`--${name} must be a whole number`);
     return value;
   };
   const quick = options.quick;
@@ -348,21 +288,23 @@ function settingsFromOptions() {
 function defaultApp(root: string): LocalApp {
   const targetDir = options["target-dir"]
     ? resolve(options["target-dir"])
-    : join(root, "src-tauri/target/perf-harness");
+    : join(root, "native/target");
   return {
     root,
     targetDir,
-    bundle: join(targetDir, `release/bundle/macos/${productName}.app`),
+    bundle: join(targetDir, `perf-harness/${productName}${options.debug ? " Debug" : ""}.app`),
   };
 }
 
 function appAt(bundle: string): App {
   if (!existsSync(stampPath(bundle)))
     throw new Error(`${bundle} has no build stamp; build it with this script`);
-  return {
-    bundle,
-    stamp: JSON.parse(readFileSync(stampPath(bundle), "utf8")),
-  };
+  const stamp: Stamp = JSON.parse(readFileSync(stampPath(bundle), "utf8"));
+  const expected = options.debug ? "debug" : "release";
+  if (stamp.profile !== expected || stamp.timing !== "gpui-submit") {
+    throw Error(`Expected a native ${expected} perf build. Rebuild without --skip-build.`);
+  }
+  return { bundle, stamp };
 }
 
 function stampPath(bundle: string) {
@@ -370,62 +312,42 @@ function stampPath(bundle: string) {
 }
 
 async function buildApp(root: string, app: LocalApp) {
-  console.log(
-    `Building ${productName}.app (release, perf-harness) from ${root}...`,
-  );
-  const config = {
-    productName,
-    identifier: "com.yaramiri.conductor.perfharness",
-    // Replaces the window list, so it repeats tauri.conf.json's window.
-    app: {
-      windows: [
-        {
-          label: "main",
-          title: productName,
-          width: 850,
-          height: 625,
-          dragDropEnabled: false,
-        },
-      ],
-    },
-    // Never reach the real update feed.
-    plugins: {
-      updater: {
-        endpoints: ["http://127.0.0.1:18765/latest.json"],
-        dangerousInsecureTransportProtocol: true,
-      },
-    },
-    bundle: {
-      icon: [
-        "icons/perf/128x128@2x.png",
-        "icons/perf/32x32.png",
-        "icons/perf/128x128.png",
-        "icons/perf/icon.icns",
-        "icons/perf/icon.ico",
-      ],
-      macOS: { signingIdentity: "-" },
-    },
-  };
-  // Stamped before building, so it describes the sources the build read.
+  const profile = options.debug ? "debug" : "release";
+  console.log(`Building ${productName}.app (${profile}, perf-harness) from ${root}...`);
   const stamp = sourceStamp(root);
   await exec(
-    "pnpm",
+    "cargo",
     [
-      "tauri",
       "build",
-      "--bundles",
-      "app",
+      "--locked",
+      ...(options.debug ? [] : ["--release"]),
+      "--manifest-path",
+      "native/Cargo.toml",
       "--features",
       "perf-harness",
-      "--config",
-      JSON.stringify(config),
+      "-j",
+      "4",
     ],
-    // VITE_PERF_HARNESS reaches `pnpm build` through beforeBuildCommand.
-    {
-      cwd: root,
-      env: { CARGO_TARGET_DIR: app.targetDir, VITE_PERF_HARNESS: "1" },
-    },
+    { cwd: root, env: { CARGO_TARGET_DIR: app.targetDir } },
   );
+  const contents = join(app.bundle, "Contents");
+  mkdirSync(join(contents, "MacOS"), { recursive: true });
+  mkdirSync(join(contents, "Resources"), { recursive: true });
+  copyFileSync(join(app.targetDir, profile, "conductor"), join(contents, "MacOS/conductor"));
+  copyFileSync(join(root, "native/icons/perf/icon.icns"), join(contents, "Resources/icon.icns"));
+  writeFileSync(
+    join(contents, "Info.plist"),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>conductor</string>
+  <key>CFBundleName</key><string>${productName}</string>
+  <key>CFBundleIdentifier</key><string>com.yaramiri.conductor.perfharness</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>icon.icns</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict></plist>`,
+  );
+  execFileSync("codesign", ["--force", "--sign", "-", app.bundle]);
   writeFileSync(
     stampPath(app.bundle),
     `${JSON.stringify({ ...stamp, builtAt: new Date().toISOString() }, null, 2)}\n`,
@@ -441,28 +363,17 @@ async function buildApp(root: string, app: LocalApp) {
  */
 function sourceStamp(root: string): Stamp {
   const git = (...args: string[]) =>
-    execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+    execFileSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   const changes = createHash("sha256");
   changes.update(git("diff", "HEAD", "--binary", "--", ...APP_SOURCES));
-  const untracked = git(
-    "ls-files",
-    "--others",
-    "--exclude-standard",
-    "-z",
-    "--",
-    ...APP_SOURCES,
-  )
+  const untracked = git("ls-files", "--others", "--exclude-standard", "-z", "--", ...APP_SOURCES)
     .split("\0")
     .filter(Boolean);
   for (const file of untracked) {
     const path = join(root, file);
     changes.update(file);
     // A symlink is hashed as where it points; it may point at a directory.
-    changes.update(
-      lstatSync(path).isSymbolicLink()
-        ? readlinkSync(path)
-        : readFileSync(path),
-    );
+    changes.update(lstatSync(path).isSymbolicLink() ? readlinkSync(path) : readFileSync(path));
   }
   const hashOf = (...files: string[]) => {
     const hash = createHash("sha256");
@@ -470,20 +381,19 @@ function sourceStamp(root: string): Stamp {
     return hash.digest("hex").slice(0, 16);
   };
   const shared = [
-    "src/app/perf/fixtures.ts",
-    "src/app/perf/runtime.ts",
-    "src/app/perf/scenario.ts",
+    "scripts/perf/fixtures.ts",
+    "scripts/perf/runtime.ts",
+    "native/src/workspace/bench.rs",
   ];
   const scenarioHashes = Object.fromEntries(
-    readdirSync(join(root, "src/app/perf/scenarios"))
+    readdirSync(join(root, "scripts/perf/scenarios"))
       .filter((file) => file.endsWith(".ts"))
-      .map((file) => [
-        basename(file, ".ts"),
-        hashOf(`src/app/perf/scenarios/${file}`, ...shared),
-      ]),
+      .map((file) => [basename(file, ".ts"), hashOf(`scripts/perf/scenarios/${file}`, ...shared)]),
   );
   return {
     root,
+    timing: "gpui-submit",
+    profile: options.debug ? "debug" : "release",
     sha: git("rev-parse", "HEAD").trim(),
     dirty: git("status", "--porcelain").trim() !== "",
     changesHash: changes.digest("hex").slice(0, 16),
@@ -498,7 +408,7 @@ function warnIfStale(app: LocalApp): asserts app is LocalApp & App {
   const now = sourceStamp(app.root);
   if (built.sha !== now.sha || built.changesHash !== now.changesHash)
     console.warn(
-      `warning: the build is from ${built.sha.slice(0, 7)}${built.dirty ? " with uncommitted changes" : ""}, and the sources have changed since. Run without --skip-build to measure them.`,
+      `warning: the build is from ${built.sha.slice(0, 7)}${built.dirty ? " with uncommitted changes" : ""}, and the sources changed after that build started. Rebuild from a stable tree before comparing results.`,
     );
 }
 
@@ -517,11 +427,7 @@ async function measureRun(
   return metrics;
 }
 
-async function measureScenario(
-  app: App,
-  scenario: LoadedScenario,
-  settings: RunSettings,
-) {
+async function measureScenario(app: App, scenario: LoadedScenario, settings: RunSettings) {
   const work = mkdtempSync(join(tmpdir(), "conductor-perf-"));
   const port = await freePort();
   const echo = spawn(
@@ -551,25 +457,10 @@ async function measureScenario(
       }
       fixtures[name] = { ...fixture.info, path };
     }
-    const config = (phase: "prepare" | "measure") => ({
-      scenario: scenario.name,
-      phase,
-      settleMs: settings.settleMs,
-      idleMs: settings.idleMs,
-      longIdleMs: settings.longIdleMs,
-      fixtures,
-    });
+    const config = { ...settings, fixtures };
     const data = join(work, "data");
-    if (scenario.prepares)
-      await launch(app, work, "prepare", data, config("prepare"), settings);
-    const output = await launch(
-      app,
-      work,
-      "measure",
-      data,
-      config("measure"),
-      settings,
-    );
+    if (scenario.prepare) await launch(app.bundle, data, config, scenario, true);
+    const output = await launch(app.bundle, data, config, scenario);
     if (!output.checkpoints.length)
       throw new Error(`scenario ${scenario.name} recorded no checkpoints`);
     return toMetrics(scenario.name, output);
@@ -577,123 +468,6 @@ async function measureScenario(
     echo.kill();
     rmSync(work, { recursive: true, force: true });
   }
-}
-
-// Launches the app and waits for the scenario to quit it. It goes through
-// LaunchServices (`open`) rather than spawn: started from a shell, macOS
-// holds the terminal responsible for the app and its WebKit processes, so
-// the app could not find them.
-async function launch(
-  app: App,
-  work: string,
-  phase: "prepare" | "measure",
-  data: string,
-  config: { scenario: string },
-  settings: RunSettings,
-) {
-  const out = join(work, `${phase}.jsonl`);
-  const log = join(work, `${phase}.log`);
-  const env = {
-    CONDUCTOR_DATA_DIR: data,
-    CONDUCTOR_PERF_OUT: out,
-    CONDUCTOR_PERF_CONFIG: JSON.stringify(config),
-  };
-  const opener = spawn(
-    "open",
-    [
-      "-n",
-      "-W",
-      "--stdout",
-      log,
-      "--stderr",
-      log,
-      ...Object.entries(env).flatMap(([key, value]) => [
-        "--env",
-        `${key}=${value}`,
-      ]),
-      app.bundle,
-    ],
-    { stdio: "inherit" },
-  );
-  const watchdog = watchForHang(
-    app,
-    out,
-    SCENARIO_TIMEOUT_MS + settings.longIdleMs,
-  );
-  await new Promise((done, fail) => {
-    opener.once("error", fail);
-    opener.once("exit", done);
-  });
-  clearInterval(watchdog);
-  const lines = existsSync(out)
-    ? readFileSync(out, "utf8")
-        .trim()
-        .split("\n")
-        .map((line): OutputLine => JSON.parse(line))
-    : [];
-  if (!lines.length)
-    throw new Error(`the app wrote nothing; its output:\n${readLog(log)}`);
-  const protocol = "protocol" in lines[0] ? lines[0].protocol : undefined;
-  if (protocol !== PROTOCOL)
-    throw new Error(
-      `the app speaks perf protocol ${protocol ?? "0"} and this script ${PROTOCOL}; build both from compatible commits`,
-    );
-  const failure = lines.find((line) => "error" in line);
-  if (failure)
-    throw new Error(`${config.scenario} (${phase}) failed: ${failure.error}`);
-  const checkpoints = lines.filter((line) => "label" in line);
-  if (
-    !checkpoints.every(({ processes }) =>
-      processes.some(({ name }) => name.endsWith("WebContent")),
-    )
-  )
-    throw new Error("a checkpoint is missing the WebContent process");
-  return {
-    startupMs: lines.find((line) => "startupMs" in line)?.startupMs,
-    checkpoints,
-  };
-}
-
-// A scenario of many long idles runs for as long as they add up to, so a
-// hang is a launch that recorded nothing for `limitMs`, not one that ran
-// long. Every checkpoint appends a line to `out`.
-function watchForHang(app: App, out: string, limitMs: number) {
-  let size = 0;
-  let progressed = Date.now();
-  const watchdog = setInterval(() => {
-    const now = existsSync(out) ? statSync(out).size : 0;
-    if (now !== size) {
-      size = now;
-      progressed = Date.now();
-    } else if (Date.now() - progressed > limitMs) {
-      clearInterval(watchdog);
-      stopHungApp(app, out);
-    }
-  }, 5000);
-  return watchdog;
-}
-
-// Stops only the pid the app reported in this run's output, and only if it
-// is still this build.
-function stopHungApp(app: App, out: string) {
-  console.error("Scenario timed out; stopping the app this run started.");
-  const pid: number | undefined = existsSync(out)
-    ? JSON.parse(readFileSync(out, "utf8").split("\n")[0]).pid
-    : undefined;
-  if (!pid) return;
-  try {
-    const command = execFileSync("ps", ["-p", String(pid), "-o", "comm="], {
-      encoding: "utf8",
-    }).trim();
-    if (command === join(app.bundle, "Contents/MacOS/conductor"))
-      process.kill(pid, "SIGKILL");
-  } catch {
-    // Already gone.
-  }
-}
-
-function readLog(log: string) {
-  return existsSync(log) ? readFileSync(log, "utf8").slice(-4000) : "";
 }
 
 function machine(): Machine {
@@ -754,10 +528,7 @@ function load(path: string) {
   return result;
 }
 
-function report(
-  { median: metrics, runs }: Result,
-  scenarios: LoadedScenario[],
-) {
+function report({ median: metrics, runs }: Result, scenarios: LoadedScenario[]) {
   const value = (name: string) => metrics[name] ?? 0;
   const noise = (name: string) => spread(valuesOf(runs, name));
   for (const { name: scenario } of scenarios) {
@@ -769,30 +540,22 @@ function report(
           .map((name) => name.slice(prefix.length, -"/time".length)),
       ),
     ];
-    const at = (step: string, name: string) =>
-      value(`${prefix}${step}/${name}`);
+    const at = (step: string, name: string) => value(`${prefix}${step}/${name}`);
     console.log(`\n== ${scenario} ==`);
     console.log(
-      `Startup: ${ms(value(`${prefix}startup`))} from process start until the first load painted (±${ms(noise(`${prefix}startup`))})`,
+      `Startup: ${ms(value(`${prefix}startup`))} from process start until the first loaded frame was submitted (±${ms(noise(`${prefix}startup`))})`,
     );
 
     console.log("\nMemory at each checkpoint, MB");
     console.log(
       textTable(
-        ["step", ...ROLES, "total", "±", "change", "Rust heap", "Rust peak"],
+        ["step", "app", "±", "change", "Rust heap", "Rust peak"],
         steps.map((step, index) => [
           step,
-          ...ROLES.map((role) => mb(at(step, `memory/${role}`))),
-          mb(at(step, "memory/total")),
+          mb(at(step, "memory/app")),
+
           mb(noise(`${prefix}${step}/memory/total`)),
-          index
-            ? signed(
-                mb(
-                  at(step, "memory/total") -
-                    at(steps[index - 1], "memory/total"),
-                ),
-              )
-            : "",
+          index ? signed(mb(at(step, "memory/total") - at(steps[index - 1], "memory/total"))) : "",
           mb(at(step, "rust-heap")),
           mb(at(step, "rust-heap-peak")),
         ]),
@@ -809,44 +572,47 @@ function report(
     );
     console.log(
       textTable(
-        ["step", ...ROLES, "total", "wakeups/s"],
+        ["step", "app", "wakeups/s"],
         steps.map((step) => [
           step,
-          ...ROLES.map((role) => at(step, `cpu/${role}`).toFixed(0)),
-          at(step, "cpu/total").toFixed(0),
+          at(step, "cpu/app").toFixed(0),
+
           at(step, "wakeups-per-second").toFixed(1),
         ]),
       ),
     );
 
-    console.log(
-      "\nResponsiveness per step, ms (keystrokes only for typing steps)",
-    );
+    console.log("\nResponsiveness per step, ms (keystrokes only for typing steps)");
     const typed = (step: string) => `${prefix}${step}/keystroke-p50` in metrics;
     console.log(
       textTable(
-        [
-          "step",
-          "step ms",
-          "±",
-          "longest frame",
-          "key p50",
-          "key p95",
-          "key max",
-        ],
+        ["step", "step ms", "±", "longest frame", "key p50", "key p95", "key max"],
         steps.map((step) => [
           step,
           at(step, "time").toFixed(0),
           noise(`${prefix}${step}/time`).toFixed(0),
-          `${prefix}${step}/longest-frame` in metrics
-            ? at(step, "longest-frame").toFixed(0)
-            : "",
+          `${prefix}${step}/longest-frame` in metrics ? at(step, "longest-frame").toFixed(0) : "",
           typed(step) ? at(step, "keystroke-p50").toFixed(1) : "",
           typed(step) ? at(step, "keystroke-p95").toFixed(1) : "",
           typed(step) ? at(step, "keystroke-max").toFixed(1) : "",
         ]),
       ),
     );
+    const keys = steps.filter(typed);
+    if (keys.length) {
+      console.log("\nKeystroke phases in ms, median / p95 (independent percentiles)");
+      console.log(
+        textTable(
+          ["step", "dispatch", "frame wait", "draw & submit"],
+          keys.map((step) => [
+            step,
+            ...["dispatch", "frame-wait", "submit"].map((phase) =>
+              ["p50", "p95"].map((point) => at(step, `${phase}-${point}`).toFixed(2)).join(" / "),
+            ),
+          ]),
+        ),
+      );
+    }
   }
 }
 

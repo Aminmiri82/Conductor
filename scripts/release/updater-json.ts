@@ -5,12 +5,12 @@
 //   node scripts/release/updater-json.ts <release.json> <signature dir> > latest.json
 //
 // release.json is `gh api repos/{owner}/{repo}/releases/{id}`; the signature
-// dir holds the draft's downloaded *.sig files.
+// dir holds local *.sig files created by sign.sh.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// The keys and artifacts tauri-action wrote before the builds ran in parallel.
+// Keep both key forms for compatibility with installed clients.
 // The bare keys are what installed apps look up; the suffixed ones pin the
 // installer type.
 const PLATFORMS = [
@@ -47,10 +47,9 @@ export function buildUpdaterJson({
       );
     }
     const [asset] = matches;
-    platforms[platform] = {
-      signature: signatureFor(asset.name).trim(),
-      url: asset.url,
-    };
+    const signature = signatureFor(asset.name).trim();
+    if (!signature) throw new Error(`Missing signature for ${asset.name}`);
+    platforms[platform] = { signature, url: asset.url };
   }
   return { version, notes, pub_date: pubDate, platforms };
 }

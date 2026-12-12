@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
 import { buildUpdaterJson } from "./updater-json.ts";
 
 const asset = (name: string, id: number) => ({
@@ -31,7 +32,7 @@ describe("updater latest.json", () => {
   it("points every platform at its own signed update artifact", () => {
     const { platforms } = build(draftAssets);
 
-    expect(Object.keys(platforms).sort()).toEqual([
+    assert.deepEqual(Object.keys(platforms).sort(), [
       "darwin-aarch64",
       "darwin-aarch64-app",
       "linux-x86_64",
@@ -40,13 +41,24 @@ describe("updater latest.json", () => {
       "windows-x86_64",
       "windows-x86_64-nsis",
     ]);
-    expect(platforms["darwin-aarch64"]).toEqual({
+    assert.deepEqual(platforms["darwin-aarch64"], {
       signature: "sig of Conductor_1.2.3_aarch64.app.tar.gz",
       url: draftAssets[0].url,
     });
-    expect(platforms["windows-x86_64"].url).toBe(draftAssets[3].url);
-    expect(platforms["linux-x86_64"].url).toBe(draftAssets[5].url);
-    expect(platforms["linux-x86_64-deb"].url).toBe(draftAssets[7].url);
+    assert.equal(platforms["windows-x86_64"].url, draftAssets[3].url);
+    assert.equal(platforms["linux-x86_64"].url, draftAssets[5].url);
+    assert.equal(platforms["linux-x86_64-deb"].url, draftAssets[7].url);
+  });
+
+  it("rejects ambiguous installers or missing signatures", () => {
+    assert.throws(() => build([...draftAssets, asset("stale.deb", 10)]), /linux-x86_64-deb/);
+    assert.throws(() => buildUpdaterJson({
+      version: "1.2.3",
+      notes: "",
+      pubDate: "",
+      assets: draftAssets,
+      signatureFor: () => "  ",
+    }), /Missing signature/);
   });
 
   it("refuses to write a manifest when a platform's build is missing", () => {
@@ -54,6 +66,6 @@ describe("updater latest.json", () => {
       (asset) => !asset.name.includes("setup.exe"),
     );
 
-    expect(() => build(withoutWindows)).toThrow(/windows-x86_64/);
+    assert.throws(() => build(withoutWindows), /windows-x86_64/);
   });
 });

@@ -17,7 +17,7 @@ order to work in.
   Performance page. It runs in `pnpm check` on every platform.
 - **Startup, memory, CPU, frames, keystrokes**: the perf harness. macOS only,
   and it needs a release build (several minutes the first time).
-- Bundle size and dependencies are checked in CI already (`pnpm perf:size`).
+- Executable size and dependencies are checked in CI already (`pnpm perf:size`).
 
 ## 2. Run The Harness
 
@@ -51,9 +51,9 @@ page.
 
 ## 4. Add A Scenario When Nothing Measures Your Path
 
-Add a file to `src/app/perf/scenarios/` (copy the closest one) and, if it
-needs a new file to import, a generator in `src/app/perf/fixtures.ts`.
-Scenario files import only `../scenario.ts` and `../fixtures.ts`; everything
+Add a file to `scripts/perf/scenarios/` (copy the closest one) and, if it
+needs a new file to import, a generator in `scripts/perf/fixtures.ts`.
+Scenario files import only `../runtime.ts` and `../fixtures.ts`; everything
 else comes through `ctx`. Wrap each measured action in `ctx.step()`, and use
 `ctx.idle()` for idle windows. Then:
 

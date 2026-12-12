@@ -1,20 +1,14 @@
-// Measures what Conductor ships (bundle chunks, dependency counts, and
+// Measures what Conductor ships (dependency count,
 // optionally the binary and DMG) and compares two measurements against
 // perf/budgets.json. See docs/01-architecture/01-performance.md#measuring.
 //
-//   node scripts/perf/size.ts measure [--dist dist] [--binary path] [--dmg path] [--out file]
+//   node scripts/perf/size.ts measure [--binary path] [--dmg path] [--out file]
 //   node scripts/perf/size.ts compare <base.json> <head.json> [--budgets perf/budgets.json]
 //
 // `compare` exits 1 when a budgeted metric grows past its budget, unless
 // PERF_OVERRIDE=1 (set by CI when Yara adds the perf-regression-approved label).
-import {
-  appendFileSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, readFileSync, statSync, writeFileSync } from "node:fs";
+
 import { parseArgs } from "node:util";
 
 type Sizes = Record<string, number>;
@@ -25,7 +19,6 @@ const { values: options, positionals } = parseArgs({
   args: rest,
   allowPositionals: true,
   options: {
-    dist: { type: "string", default: "dist" },
     binary: { type: "string" },
     dmg: { type: "string" },
     out: { type: "string" },
@@ -41,49 +34,9 @@ else {
 }
 
 function measure() {
-  // Assets are embedded in the app and read from memory, never downloaded, so
-  // raw bytes (what WebKit parses) matter, not gzip.
   const metrics: Sizes = {};
-  const add = (name: string, bytes: number) =>
-    (metrics[name] = (metrics[name] ?? 0) + bytes);
-  const assets = join(options.dist, "assets");
-  const html = readFileSync(join(options.dist, "index.html"), "utf8");
-  // `js/entry` is everything that loads at startup: the entry script plus the
-  // chunks index.html modulepreloads. Rolldown splits shared code out of the
-  // entry, so counting the entry script alone would let startup code escape
-  // the budget.
-  const startup = new Set(
-    [
-      ...html.matchAll(
-        /<(?:script[^>]+src|link[^>]+rel="modulepreload"[^>]+href)="\/assets\/([^"]+\.js)"/g,
-      ),
-    ].map((match) => match[1]),
-  );
-  if (!startup.size)
-    throw new Error(`no entry script in ${options.dist}/index.html`);
-
-  for (const file of readdirSync(assets)) {
-    const bytes = statSync(join(assets, file)).size;
-    // Vite names chunks `<name>-<8 char hash>.<ext>`; drop the hash so a chunk
-    // keeps its name across builds. Same-named chunks are summed.
-    const name = file.replace(/-[\w-]{8}(?=\.\w+$)/, "");
-    if (file.endsWith(".js")) {
-      add("js/total", bytes);
-      add(
-        startup.has(file) ? "js/entry" : `js/lazy/${name.replace(/\.js$/, "")}`,
-        bytes,
-      );
-    } else if (file.endsWith(".css")) add("css/total", bytes);
-    else add("other/total", bytes);
-  }
-
-  const lock = readFileSync("src-tauri/Cargo.lock", "utf8");
+  const lock = readFileSync("native/Cargo.lock", "utf8");
   metrics["deps/cargo-crates"] = lock.match(/^\[\[package\]\]$/gm)!.length;
-  const manifest: { dependencies?: Record<string, string> } = JSON.parse(
-    readFileSync("package.json", "utf8"),
-  );
-  metrics["deps/npm-direct"] = Object.keys(manifest.dependencies ?? {}).length;
-
   if (options.binary) metrics["app/binary"] = statSync(options.binary).size;
   if (options.dmg) metrics["app/dmg"] = statSync(options.dmg).size;
 
@@ -93,25 +46,16 @@ function measure() {
 }
 
 function compare(basePath: string, headPath: string) {
-  if (!basePath || !headPath)
-    throw new Error("compare needs <base.json> <head.json>");
+  if (!basePath || !headPath) throw new Error("compare needs <base.json> <head.json>");
   const read = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8"));
   const base = read<Sizes>(basePath);
   const head = read<Sizes>(headPath);
-  const budgets = read<{ metrics: Record<string, Budget> }>(
-    options.budgets,
-  ).metrics;
+  const budgets = read<{ metrics: Record<string, Budget> }>(options.budgets).metrics;
   const override = process.env.PERF_OVERRIDE === "1";
 
   const failures: string[] = [];
   const rows: string[] = [];
-  const names = [
-    ...new Set([
-      ...Object.keys(budgets),
-      ...Object.keys(base),
-      ...Object.keys(head),
-    ]),
-  ];
+  const names = [...new Set([...Object.keys(budgets), ...Object.keys(base), ...Object.keys(head)])];
   for (const name of names.sort()) {
     const before = base[name];
     const after = head[name];
@@ -136,12 +80,9 @@ function compare(basePath: string, headPath: string) {
         problems.push(`grew more than ${budget.maxGrowthPercent}%`);
     }
     if (problems.length) failures.push(`${name}: ${problems.join(", ")}`);
-    const delta =
-      before !== undefined && after !== undefined ? after - before : undefined;
+    const delta = before !== undefined && after !== undefined ? after - before : undefined;
     const percent =
-      delta !== undefined && before > 0
-        ? ` (${signed((delta / before) * 100, 1)}%)`
-        : "";
+      delta !== undefined && before > 0 ? ` (${signed((delta / before) * 100, 1)}%)` : "";
     const status = problems.length
       ? override
         ? "⚠️ approved"

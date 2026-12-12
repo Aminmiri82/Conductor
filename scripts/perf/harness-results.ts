@@ -10,7 +10,7 @@ export const ROLES = ["app", "WebContent", "Networking", "GPU", "other"];
 /** Metric name to value; a run may lack a metric another run has. */
 export type Metrics = Record<string, number | undefined>;
 
-/** A checkpoint line of the app's output; see `Checkpoint` in perf_harness.rs. */
+/** One process snapshot and the timing of the submitted frame for a step. */
 export type Checkpoint = {
   label: string;
   stepMs: number;
@@ -35,6 +35,8 @@ export type Stamp = {
   changesHash: string;
   scenarioHashes: Record<string, string>;
   builtAt?: string;
+  timing?: "gpui-submit";
+  profile?: "release" | "debug";
 };
 
 export type Machine = {
@@ -77,9 +79,8 @@ type Row = {
 // Two-sided p-value below which `compare` calls a change real.
 const SIGNIFICANCE = 0.05;
 
-// The app process is listed first. WebKit may run several WebContent
-// processes, which are summed; macOS helpers it attributes to the app go
-// under `other`.
+// Native runs have one process. Keep process roles compatible with archived
+// WebKit results so memory/total and cpu/total are still comparable.
 function roleOf(name: string, index: number) {
   if (index === 0) return "app";
   return ROLES.find((role) => name.endsWith(`.${role}`)) ?? "other";
@@ -100,41 +101,33 @@ function roleOf(name: string, index: number) {
 //                                           keystroke-p95 (ms)
 export function toMetrics(
   scenario: string,
-  {
-    startupMs,
-    checkpoints,
-  }: { startupMs: number | undefined; checkpoints: Checkpoint[] },
+  { startupMs, checkpoints }: { startupMs: number | undefined; checkpoints: Checkpoint[] },
 ) {
   const metrics: Metrics = { [`${scenario}/startup`]: startupMs };
   const previous = new Map<number, { cpuNs: number; wakeups: number }>();
   let previousAt: number | undefined;
   for (const checkpoint of checkpoints) {
-    const { label, stepMs, atMs, rustHeap, rustHeapPeak, processes } =
-      checkpoint;
+    const { label, stepMs, atMs, rustHeap, rustHeapPeak, processes } = checkpoint;
     const prefix = `${scenario}/${label}`;
     const add = (name: string, value: number) =>
-      (metrics[`${prefix}/${name}`] =
-        (metrics[`${prefix}/${name}`] ?? 0) + value);
+      (metrics[`${prefix}/${name}`] = (metrics[`${prefix}/${name}`] ?? 0) + value);
     metrics[`${prefix}/time`] = stepMs;
     let wakeups = 0;
-    processes.forEach(
-      ({ pid, name, footprint, cpuNs, wakeups: total }, index) => {
-        const role = roleOf(name, index);
-        // Per pid, so a process that exits between checkpoints is not a
-        // negative delta.
-        const before = previous.get(pid) ?? { cpuNs: 0, wakeups: 0 };
-        add(`memory/${role}`, footprint);
-        add("memory/total", footprint);
-        add(`cpu/${role}`, (cpuNs - before.cpuNs) / 1e6);
-        add("cpu/total", (cpuNs - before.cpuNs) / 1e6);
-        wakeups += total - before.wakeups;
-        previous.set(pid, { cpuNs, wakeups: total });
-      },
-    );
+    processes.forEach(({ pid, name, footprint, cpuNs, wakeups: total }, index) => {
+      const role = roleOf(name, index);
+      // Per pid, so a process that exits between checkpoints is not a
+      // negative delta.
+      const before = previous.get(pid) ?? { cpuNs: 0, wakeups: 0 };
+      add(`memory/${role}`, footprint);
+      add("memory/total", footprint);
+      add(`cpu/${role}`, (cpuNs - before.cpuNs) / 1e6);
+      add("cpu/total", (cpuNs - before.cpuNs) / 1e6);
+      wakeups += total - before.wakeups;
+      previous.set(pid, { cpuNs, wakeups: total });
+    });
     // The counters start with the process, so the first checkpoint
     // (`started`) includes the launch.
-    metrics[`${prefix}/wakeups-per-second`] =
-      wakeups / ((atMs - (previousAt ?? 0)) / 1000);
+    metrics[`${prefix}/wakeups-per-second`] = wakeups / ((atMs - (previousAt ?? 0)) / 1000);
     metrics[`${prefix}/rust-heap`] = rustHeap;
     metrics[`${prefix}/rust-heap-peak`] = rustHeapPeak;
     for (const [name, value] of Object.entries(checkpoint.metrics))
@@ -152,16 +145,12 @@ export function valuesOf(runs: Metrics[], name: string) {
 function median(values: number[]) {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2
-    ? sorted[middle]
-    : (sorted[middle - 1] + sorted[middle]) / 2;
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
 export function medians(runs: Metrics[]) {
   const names = [...new Set(runs.flatMap(Object.keys))];
-  return Object.fromEntries(
-    names.map((name) => [name, median(valuesOf(runs, name))]),
-  );
+  return Object.fromEntries(names.map((name) => [name, median(valuesOf(runs, name))]));
 }
 
 /** Half the spread across runs: a change smaller than this is noise. */
@@ -187,8 +176,7 @@ export function verdict(
 ): { kind: "worse" | "better" | "noise"; p: number } {
   const p = 2 / binomial(before.length + after.length, before.length);
   const separated =
-    Math.max(...before) < Math.min(...after) ||
-    Math.max(...after) < Math.min(...before);
+    Math.max(...before) < Math.min(...after) || Math.max(...after) < Math.min(...before);
   if (!separated || p >= SIGNIFICANCE) return { kind: "noise", p };
   // Every metric is a cost, so lower is better.
   return { kind: median(after) > median(before) ? "worse" : "better", p };
@@ -199,23 +187,17 @@ export function compareResults(
   before: Pick<Result, "runs" | "median">,
   after: Pick<Result, "runs" | "median">,
 ) {
-  const names = [
-    ...new Set([...Object.keys(before.median), ...Object.keys(after.median)]),
-  ];
+  const names = [...new Set([...Object.keys(before.median), ...Object.keys(after.median)])];
   const rows = names.map((name): Row => {
     const [a, b] = [before.median[name], after.median[name]];
-    const result = verdict(
-      valuesOf(before.runs, name),
-      valuesOf(after.runs, name),
-    );
+    const result = verdict(valuesOf(before.runs, name), valuesOf(after.runs, name));
     return {
       name,
       before: a,
       after: b,
       change: a === undefined || b === undefined ? undefined : b - a,
       percent: a && b !== undefined ? ((b - a) / a) * 100 : undefined,
-      verdict:
-        a === undefined ? "new" : b === undefined ? "removed" : result.kind,
+      verdict: a === undefined ? "new" : b === undefined ? "removed" : result.kind,
       p: result.p,
     };
   });
@@ -232,6 +214,11 @@ export function compareResults(
 /** Why two result files may not be comparable, as sentences. */
 export function comparisonWarnings(before: Result, after: Result) {
   const warnings: string[] = [];
+  if (before.meta.app.timing !== after.meta.app.timing) {
+    warnings.push(
+      "GPUI timings end at GPU submission. WebKit used browser paint callbacks. Compare timing trends cautiously.",
+    );
+  }
   const machine = (result: Result) => result.meta.machine;
   for (const key of ["macOS", "chip", "memoryBytes"] as const)
     if (machine(before)[key] !== machine(after)[key])
@@ -251,13 +238,16 @@ export function comparisonWarnings(before: Result, after: Result) {
     ["before", before],
     ["after", after],
   ] as const) {
-    if (machine(result).power === "battery")
-      warnings.push(`The ${side} run was on battery power.`);
-    if (machine(result).lowPower)
-      warnings.push(`The ${side} run was in Low Power Mode.`);
+    if (result.meta.settings.quick || result.meta.app.profile === "debug") {
+      warnings.push(
+        `The ${side} file is a smoke test. Do not use it to claim a performance change.`,
+      );
+    }
+    if (machine(result).power === "battery") warnings.push(`The ${side} run was on battery power.`);
+    if (machine(result).lowPower) warnings.push(`The ${side} run was in Low Power Mode.`);
     if (result.runs.length < 5)
       warnings.push(
-        `The ${side} file has ${result.runs.length} run(s); with fewer than 5 a side, no change can be told apart from noise.`,
+        `The ${side} file has ${result.runs.length} run(s); use at least 5 per side for comparison.`,
       );
   }
   const hashes = (result: Result) => result.meta.app.scenarioHashes;
@@ -272,8 +262,7 @@ export function comparisonWarnings(before: Result, after: Result) {
 }
 
 function formatterFor(name: string): (value: number) => string {
-  if (name.includes("/memory/") || name.includes("rust-heap"))
-    return (bytes) => `${mb(bytes)} MB`;
+  if (name.includes("/memory/") || name.includes("rust-heap")) return (bytes) => `${mb(bytes)} MB`;
   if (name.endsWith("wakeups-per-second")) return (rate) => rate.toFixed(1);
   return ms;
 }
@@ -289,9 +278,7 @@ export function ms(value: number) {
 // Adds a + to a positive number or a formatted one such as "12 ms".
 export function signed(value: number | string, digits?: number) {
   const text =
-    typeof value === "number" && digits !== undefined
-      ? value.toFixed(digits)
-      : String(value);
+    typeof value === "number" && digits !== undefined ? value.toFixed(digits) : String(value);
   return parseFloat(text) > 0 ? `+${text}` : text;
 }
 
@@ -319,9 +306,7 @@ export function textTable(headers: string[], rows: string[][]) {
   const line = (cells: string[]) =>
     cells
       .map((cell, column) =>
-        column
-          ? String(cell).padStart(widths[column])
-          : String(cell).padEnd(widths[column]),
+        column ? String(cell).padStart(widths[column]) : String(cell).padEnd(widths[column]),
       )
       .join("  ");
   return [line(headers), ...rows.map(line)].join("\n");
@@ -329,13 +314,9 @@ export function textTable(headers: string[], rows: string[][]) {
 
 export function comparisonText(before: Result, after: Result) {
   const rows = compareResults(before, after);
-  const changed = rows.filter(
-    ({ verdict }) => verdict === "worse" || verdict === "better",
-  );
+  const changed = rows.filter(({ verdict }) => verdict === "worse" || verdict === "better");
   return [
-    ...comparisonWarnings(before, after).map(
-      (warning) => `warning: ${warning}`,
-    ),
+    ...comparisonWarnings(before, after).map((warning) => `warning: ${warning}`),
     textTable(HEADERS, rows.map(cells)),
     "",
     `${changed.length} metric(s) changed beyond run-to-run noise.`,
@@ -353,9 +334,7 @@ function markdownTable(rows: Row[]) {
 /** For a PR or the CI step summary: changed metrics, then all of them. */
 export function comparisonMarkdown(before: Result, after: Result) {
   const rows = compareResults(before, after);
-  const changed = rows.filter(
-    ({ verdict }) => verdict === "worse" || verdict === "better",
-  );
+  const changed = rows.filter(({ verdict }) => verdict === "worse" || verdict === "better");
   const warnings = comparisonWarnings(before, after);
   return [
     "### Perf harness",
@@ -364,9 +343,7 @@ export function comparisonMarkdown(before: Result, after: Result) {
     "",
     ...warnings.map((warning) => `> ⚠️ ${warning}`),
     ...(warnings.length ? [""] : []),
-    changed.length
-      ? markdownTable(changed)
-      : "No metric moved beyond run-to-run noise.",
+    changed.length ? markdownTable(changed) : "No metric moved beyond run-to-run noise.",
     "",
     "<details><summary>All metrics</summary>",
     "",

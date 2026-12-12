@@ -1,54 +1,37 @@
 # Conductor
 
-A lightweight, fast, performance-focused alternative to Postman.
+Conductor is a desktop API client written in Rust with GPUI and SQLite. Use local collections or share requests through a Git repository. The native app opens existing Conductor databases and imports and exports Postman collections.
 
-Conductor is a desktop API client built with Tauri, React, and Rust. It aims to stay snappy on large collections, keep memory usage low, and feel native, without the bloat of an Electron-based app.
+This branch contains the GPUI migration. The [published releases](https://github.com/Aminmiri82/Conductor/releases/latest) may still use the previous desktop stack.
 
-## Current Features
+## Development
 
-- Workspaces, collections, and requests
-- Environment and variable management
-- Keyboard-first UX with hotkeys
-- UI Themes
-- Postman collection import
+Use current stable Rust, Git, Node.js 24.22.1 or later and pnpm. Cargo fetches pinned GPUI and GPUI Component revisions on the first build. On macOS install Xcode Command Line Tools. Linux build packages are listed in [checks.yml](.github/workflows/checks.yml).
 
-## Install
-
-Download Conductor from the
-[latest release](https://github.com/Aminmiri82/Conductor/releases/latest).
-
-**macOS** (Apple Silicon only): download the `.dmg`, open it, and drag
-Conductor into Applications. The app is not notarized, so macOS blocks the
-first launch. Try to open it once, then choose **Open Anyway** in System
-Settings → Privacy & Security. After that, updates install from the app menu or
-Settings → About.
-
-**Windows** (x64): download and run the `-setup.exe`. It installs for your user
-only, so it needs no administrator rights. The installer is not code signed, so
-SmartScreen may warn on first run; choose **More info** → **Run anyway**. After
-that, updates install from Settings → About (Ctrl+,).
-
-**Linux** (x64, Ubuntu 22.04 or newer): on Ubuntu or Debian, download the
-`.deb` and install it with `sudo apt install ./Conductor_*.deb`; update by
-installing the next release's `.deb`. On other distros, download the
-`.AppImage`, make it executable (`chmod +x`), and run it; it updates from
-Settings → About (Ctrl+,).
-
-## Getting started (development)
-
-You need Node.js 24.22.1+, [pnpm](https://pnpm.io/), and the [Rust toolchain and Tauri prerequisites](https://tauri.app/start/prerequisites/).
-
-```bash
-pnpm install
-pnpm app:dev
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+pnpm check
+pnpm build
 ```
 
-See [docs/](./docs/index.md) for architecture notes.
+Debug builds have a separate development directory. Release builds use your existing Conductor data. Close other copies before opening the same database. For automated testing, use the [isolated agent](.agents/skills/verify-in-app/SKILL.md) on macOS.
+
+```sh
+pnpm agent:start
+pnpm agent:status
+pnpm agent:control import "$PWD/scripts/echo/echo-collection.json"
+pnpm agent:control open "GET with query"
+pnpm agent:control snapshot
+pnpm agent:stop
+```
+
+To send that request, run `node scripts/echo/echo-server.ts` in another terminal and use `pnpm agent:control send` before stopping. The optional [stdio MCP adapter](.mcp.json) exposes the same controls. Use `pnpm perf:list` for [performance scenarios](docs/01-architecture/01-performance.md).
 
 ## Contributing
 
-Contributions are welcome, as long as they're good. Open an issue to discuss anything non-trivial before opening a PR, keep changes focused, and match the existing style.
+See the [contributor guide](AGENTS.md) and [architecture notes](docs/index.md).
 
 ## License
 
-[MIT](./LICENSE) © Yara Miri
+[MIT](LICENSE) © Yara Miri

@@ -1,9 +1,9 @@
 # Conductor
 
 An ultra-lightweight, ultra-fast Postman alternative.
-It's a Tauri 2 desktop app with a Rust + SQLite backend and a React + Zustand frontend.
+It's a native Rust desktop app built with GPUI and SQLite.
 
-**Performance is the product.** Speed and low memory outrank features. A change that makes startup, typing, or memory worse is wrong until Yara signs off, even if every test passes. Read [Performance](docs/01-architecture/01-performance.md) before touching hot paths, IPC, stores, or dependencies.
+**Performance is the product.** Speed and low memory outrank features. A change that makes startup, typing, or memory worse is wrong until Yara signs off, even if every test passes. Read [Performance](docs/01-architecture/01-performance.md) before touching hot paths, GPUI views, storage, or dependencies.
 
 **Users have real data.** A schema change must upgrade existing databases without losing rows. See [Storage](docs/01-architecture/03-storage.md).
 
@@ -18,27 +18,24 @@ Use [the docs index](docs/index.md) to find the page for your task; unrelated pa
 
 ## Where Code Lives
 
-- `src-tauri/src/commands/`: Tauri commands, grouped by area (collections and Postman import, requests and sending, variables, workspace UI state). `models.rs` holds the IPC types and `error.rs` the one `CommandError` they return.
-- `src-tauri/src/storage/`: the SQLite `Database`, the schema, and its upgrades.
-- `src-tauri/src/lib.rs`: app setup, the menu, and `specta_builder()`, which registers every command.
-- `src/bindings.ts`: **generated** from Rust by `pnpm bindings`. Never edit it by hand.
-- `src/lib/tauri.ts`: `api`, thin conveniences over the generated `commands`. Never call `invoke` with a string.
-- `src/features/`: UI by area, and the Zustand stores in `workspace/`.
-- `src/components/ui/`: shadcn primitives. `src/app/`: app root and hotkeys.
+- `native/src/commands/` holds HTTP, request resolution, Postman and repository logic, shared models and errors.
+- `native/src/storage/` holds SQLite connections, schema and upgrades.
+- `native/src/main.rs` opens GPUI. The workspace, editor, variables and viewer modules own the UI.
+- `scripts/` holds the agent, echo fixtures, performance harness and release tooling.
 
 ## Verifying
 
-- `pnpm check` is the definition of green: `tsc`, Vitest, `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test` (which includes the bindings check). Run it before calling a change done, and fix failures your change caused without asking.
-- After changing a command or IPC type, run `pnpm bindings` and include the regenerated `src/bindings.ts`.
+Run `pnpm check` before calling a change done. It checks formatting, Clippy, Rust tests, version consistency, Node tests and performance scenarios. Fix failures your change caused.
+
 - Use the smallest proof that works: a unit test for logic. After a visual change (layout, styling, focus, what shows when), check your own work with the verify-in-app skill before reporting done.
 - Never run the app against the real data directory, and never send requests to a real environment. Run the app with `pnpm agent:start`/`pnpm agent:stop` and send to local servers. Before computer use, `pnpm agent:status` must verify the tracked app; follow the [identity checks](.agents/skills/verify-in-app/SKILL.md). Never target the installed app by name.
 - Never `pkill`/`kill` by name or pattern; Yara runs other dev servers and her own Conductor. Stop only PIDs you started.
 
 ## Taste
 
-- Complexity belongs in Rust. Commands parse, resolve, store, and send; components render and edit.
+- Commands parse, resolve, store and send. GPUI entities render and edit.
 - Parse untrusted input (Postman files, user JSON) once at the boundary into typed structs. Past that point, trust the type; no repeated coercions or just-in-case branches for states the types cannot produce.
-- Types come from Rust. Do not hand-write a TypeScript copy of an IPC type; re-export it from `@/bindings`.
+- Use the shared Rust models directly across views and commands.
 - Inferred types over annotations. `any` is the enemy.
 - Comments explain how something is used or why it is unusual. Do not narrate every line.
 - If a rule here fights the task in front of you, say so loudly and get Yara's sign-off before breaking it.

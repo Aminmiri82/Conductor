@@ -1,5 +1,8 @@
+import { randomBytes } from "node:crypto";
+import { createConnection } from "node:net";
 import { spawn, execFileSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -19,10 +22,7 @@ const stateDir = join(root, ".agent-app");
 const stateFile = join(stateDir, "run.json");
 const dataDir = join(stateDir, "data");
 const log = join(stateDir, "dev.log");
-const bundle = join(
-  root,
-  "src-tauri/target/debug/bundle/macos/Conductor Agent.app",
-);
+const bundle = join(root, "native/target/debug/bundle/macos/Conductor Agent.app");
 const executable = join(bundle, "Contents/MacOS/conductor");
 const identifier = "com.yaramiri.conductor.agent";
 const [command, option] = process.argv.slice(2);
@@ -67,9 +67,7 @@ function bundleValue(key: string) {
 
 function readState(): State {
   if (!existsSync(stateFile))
-    throw new Error(
-      "No tracked agent. Run pnpm agent:start; do not launch an app by name.",
-    );
+    throw new Error("No tracked agent. Run pnpm agent:start; do not launch an app by name.");
   return JSON.parse(readFileSync(stateFile, "utf8"));
 }
 
@@ -77,9 +75,7 @@ function checkOtherAgents(expectedPid?: number) {
   const agents = run("ps", ["-axo", "pid=,comm="])
     .split("\n")
     .map((line) => line.trim().match(/^(\d+)\s+(.+)$/))
-    .filter((match) =>
-      match?.[2].endsWith("/Conductor Agent.app/Contents/MacOS/conductor"),
-    );
+    .filter((match) => match?.[2].endsWith("/Conductor Agent.app/Contents/MacOS/conductor"));
   if (agents.some((match) => Number(match![1]) !== expectedPid)) {
     throw new Error(
       "Another Conductor Agent bundle is running. Refusing an ambiguous computer-use target; stop its own tracked run first.",
@@ -89,18 +85,14 @@ function checkOtherAgents(expectedPid?: number) {
 
 function checkProcess(state: State) {
   if (!alive(state.pid))
-    throw new Error(
-      "The tracked agent has exited. Run pnpm agent:stop, then pnpm agent:start.",
-    );
+    throw new Error("The tracked agent has exited. Run pnpm agent:stop, then pnpm agent:start.");
   if (
     state.executable !== executable ||
     state.dataDir !== realpathSync(dataDir) ||
     startedAt(state.pid) !== state.startedAt ||
     run("ps", ["-p", String(state.pid), "-o", "comm="]) !== executable
   ) {
-    throw new Error(
-      "Agent process identity does not match. Refusing to target or stop it.",
-    );
+    throw new Error("Agent process identity does not match. Refusing to target or stop it.");
   }
 }
 
@@ -111,14 +103,10 @@ function inspect(state: State) {
     bundleValue("CFBundleIdentifier") !== identifier ||
     bundleValue("CFBundleShortVersionString") !== state.version
   ) {
-    throw new Error(
-      "Agent bundle changed since launch. Restart with pnpm agent:start.",
-    );
+    throw new Error("Agent bundle changed since launch. Restart with pnpm agent:start.");
   }
   const files = run("lsof", ["-a", "-p", String(state.pid), "-Fn"]);
-  if (
-    !files.split("\n").includes(`n${join(state.dataDir, "conductor.sqlite3")}`)
-  ) {
+  if (!files.split("\n").includes(`n${join(state.dataDir, "conductor.sqlite3")}`)) {
     throw new Error("Agent has not opened the isolated database.");
   }
   const listeners = run("lsof", [
@@ -144,47 +132,59 @@ async function stop() {
   if (alive(state.pid)) {
     checkProcess(state);
     process.kill(state.pid, "SIGTERM");
-    for (let attempt = 0; attempt < 40 && alive(state.pid); attempt++)
-      await delay(100);
+    for (let attempt = 0; attempt < 40 && alive(state.pid); attempt++) await delay(100);
     if (alive(state.pid)) {
       checkProcess(state);
       process.kill(state.pid, "SIGKILL");
     }
   }
   rmSync(stateFile);
+  rmSync(join(stateDir, "token"), { force: true });
   console.log("Stopped the tracked agent.");
 }
 
-function checkBridgeVersions() {
-  const server: string = JSON.parse(
-    readFileSync(
-      join(root, "node_modules/@hypothesi/tauri-mcp-server/package.json"),
-      "utf8",
-    ),
-  ).version;
-  const plugin = readFileSync(join(root, "src-tauri/Cargo.lock"), "utf8").match(
-    /name = "tauri-plugin-mcp-bridge"\nversion = "([^"]+)"/,
-  )?.[1];
-  if (server !== plugin)
-    throw new Error(
-      `@hypothesi/tauri-mcp-server ${server} does not match tauri-plugin-mcp-bridge ${plugin}. Pin both to the same version.`,
-    );
-  console.log(`MCP server and bridge versions match (${server}).`);
+function control(port: number, action: string, value = "") {
+  return new Promise<unknown>((resolve, reject) => {
+    const socket = createConnection({ host: "127.0.0.1", port }, () => {
+      const token = readFileSync(join(stateDir, "token"), "utf8");
+      socket.write(JSON.stringify({ token, action, value }) + "\n");
+    });
+    let text = "";
+    socket
+      .setEncoding("utf8")
+      .setTimeout(10000, () => socket.destroy(new Error("Agent timed out")));
+    socket.on("data", (chunk) => (text += chunk));
+    socket.on("error", reject);
+    socket.on("end", () => {
+      try {
+        const response = JSON.parse(text);
+        if (!response.ok) reject(new Error(response.error));
+        else resolve(response.data);
+      } catch (error) {
+        reject(error);
+      }
+    });
+  });
+}
+
+async function verified() {
+  const state = inspect(readState());
+  const port = Number(state.bridge.split(":")[1]);
+  const snapshot = (await control(port, "snapshot")) as { pid: number };
+  if (snapshot.pid !== state.pid) throw new Error("Agent control identity mismatch");
+  return { state, port, snapshot };
 }
 
 async function start() {
   checkOtherAgents();
-  checkBridgeVersions();
+
   if (existsSync(stateFile))
     throw new Error(
       "An agent run is already recorded. Use pnpm agent:status or pnpm agent:stop first.",
     );
   // An older launcher may still own a dev process. Never overwrite its tracking.
   const oldPidFile = join(stateDir, "launcher.pid");
-  if (
-    existsSync(oldPidFile) &&
-    alive(Number(readFileSync(oldPidFile, "utf8").trim()))
-  ) {
+  if (existsSync(oldPidFile) && alive(Number(readFileSync(oldPidFile, "utf8").trim()))) {
     throw new Error(
       "An old agent launcher is still running. Stop that tracked run before switching launchers.",
     );
@@ -207,44 +207,42 @@ async function start() {
       "Copied real data into the isolated directory. pnpm agent:stop removes it; do not pass --no-clean.",
     );
   }
-  console.log("Building a fresh Conductor Agent.app with bundled frontend...");
-  await new Promise<void>((resolveBuild, reject) => {
-    const build = spawn(
-      "pnpm",
-      [
-        "tauri",
-        "build",
-        "--debug",
-        "--features",
-        "mcp-bridge",
-        "--bundles",
-        "app",
-        "--config",
-        "src-tauri/tauri.agent.conf.json",
-      ],
-      { cwd: root, stdio: "inherit" },
-    );
-    build.on("error", reject);
-    build.on("exit", (code) =>
-      code === 0
-        ? resolveBuild()
-        : reject(new Error(`Agent build exited with ${code}`)),
-    );
-  });
-  if (bundleValue("CFBundleIdentifier") !== identifier)
-    throw new Error("Build produced the wrong app identifier.");
-  const version: string = JSON.parse(
-    readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8"),
-  ).version;
-  if (bundleValue("CFBundleShortVersionString") !== version)
-    throw new Error("Build produced a stale app version.");
+  execFileSync(
+    "cargo",
+    ["build", "--locked", "--manifest-path", "native/Cargo.toml", "--features", "agent"],
+    { cwd: root, stdio: "inherit" },
+  );
+  const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
+  const contents = join(bundle, "Contents");
+  rmSync(bundle, { recursive: true, force: true });
+  mkdirSync(join(contents, "MacOS"), { recursive: true });
+  mkdirSync(join(contents, "Resources"));
+  copyFileSync(join(root, "native/target/debug/conductor"), executable);
+  copyFileSync(join(root, "native/icons/agent/icon.icns"), join(contents, "Resources/icon.icns"));
+  writeFileSync(
+    join(contents, "Info.plist"),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Conductor Agent</string>
+<key>CFBundleIdentifier</key><string>${identifier}</string>
+<key>CFBundleShortVersionString</key><string>${version}</string>
+<key>CFBundleExecutable</key><string>conductor</string>
+<key>CFBundleIconFile</key><string>icon.icns</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>`,
+  );
+  run("codesign", ["--force", "--sign", "-", bundle]);
+  const token = randomBytes(32).toString("hex");
+  rmSync(join(stateDir, "token"), { force: true });
+  writeFileSync(join(stateDir, "token"), token, { mode: 0o600, flag: "wx" });
   const fd = openSync(log, "w", 0o600);
   // A new process session plus file-backed stdio survives the launching terminal/tool.
   const child = spawn(executable, [], {
     cwd: root,
     detached: true,
     stdio: ["ignore", fd, fd],
-    env: { ...process.env, CONDUCTOR_DATA_DIR: dataDir },
+    env: { ...process.env, CONDUCTOR_TOKEN: token, CONDUCTOR_DATA_DIR: dataDir },
   });
   closeSync(fd);
   await new Promise((resolveSpawn, reject) => {
@@ -269,7 +267,7 @@ async function start() {
   for (let attempt = 0; attempt < 100; attempt++) {
     if (!alive(state.pid)) break;
     try {
-      console.log(JSON.stringify(inspect(state), null, 2));
+      console.log(JSON.stringify((await verified()).state, null, 2));
       console.log(
         "Before computer use, run pnpm agent:status. Target only the reported identifier; never Conductor by name.",
       );
@@ -289,20 +287,24 @@ try {
   if (process.platform !== "darwin")
     throw new Error("The agent bundle launcher currently supports macOS only.");
   if (
-    !["start", "stop", "status"].includes(command) ||
-    (option &&
+    !["start", "stop", "status", "control"].includes(command) ||
+    (command !== "control" &&
+      option &&
       !(command === "start" && option === "--copy-real-data") &&
       !(command === "stop" && option === "--no-clean"))
   ) {
-    throw new Error(
-      "Usage: agent-app.ts start [--copy-real-data] | status | stop [--no-clean]",
-    );
+    throw new Error("Usage: agent-app.ts start [--copy-real-data] | status | stop [--no-clean]");
   }
   if (existsSync(stateDir) && lstatSync(stateDir).isSymbolicLink())
     throw new Error(".agent-app must not be a symlink.");
   if (command === "start") await start();
-  if (command === "status")
-    console.log(JSON.stringify(inspect(readState()), null, 2));
+  if (command === "status") console.log(JSON.stringify(await verified(), null, 2));
+  if (command === "control") {
+    const { port } = await verified();
+    console.log(
+      JSON.stringify(await control(port, option || "snapshot", process.argv[4]), null, 2),
+    );
+  }
   if (command === "stop") {
     await stop();
     // Each run starts from empty data unless the caller keeps it on purpose.

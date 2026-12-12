@@ -12,9 +12,9 @@ reading every page is not required.
 - [Performance](./01-architecture/01-performance.md): Why speed and low memory
   outrank features, the rules that keep Conductor fast, and the perf harness
   that measures memory and CPU.
-- [IPC And Generated Types](./01-architecture/02-ipc-and-types.md): How the
-  frontend calls Rust, how the TypeScript types are generated, and how to add
-  a command.
+- [Native UI](./01-architecture/02-native-ui.md): How the
+  GPUI workspace calls Rust and how to drive it with
+  the isolated agent.
 - [Storage](./01-architecture/03-storage.md): Where data lives, how to change
   the schema without losing data, and how to run against a throwaway database.
 

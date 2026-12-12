@@ -26,8 +26,8 @@ jobs:
       ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
       (github.event.action == 'labeled' && github.event.label.name == 'needs perf job') ||
       github.event.label.name == 'perf-regression-approved')
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: macos-latest
+    timeout-minutes: 90
     concurrency:
       group: perf-size-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -44,24 +44,29 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build
-          node scripts/perf/size.ts measure --out "$RUNNER_TEMP/head.json"
+          node scripts/perf/size.ts measure --binary native/target/release/conductor --out "$RUNNER_TEMP/head.json"
       - name: Measure the base branch
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           git worktree add "$RUNNER_TEMP/base" "$(git merge-base "$BASE_SHA" HEAD)"
           cd "$RUNNER_TEMP/base"
+          if [ ! -f native/Cargo.toml ]; then
+            pnpm install --frozen-lockfile
+            pnpm build
+            node scripts/perf/size.ts measure --out "$RUNNER_TEMP/base.json"
+            exit 0
+          fi
           pnpm install --frozen-lockfile
           pnpm build
-          # The PR's script, so a base that predates it still gets measured.
-          node "$GITHUB_WORKSPACE/scripts/perf/size.ts" measure --out "$RUNNER_TEMP/base.json"
+          node "$GITHUB_WORKSPACE/scripts/perf/size.ts" measure --binary native/target/release/conductor --out "$RUNNER_TEMP/base.json"
       - name: Compare against budgets
         env:
           PERF_OVERRIDE: ${{ contains(github.event.pull_request.labels.*.name, 'perf-regression-approved') && '1' || '0' }}
         run: node scripts/perf/size.ts compare "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json"
 
   harness:
-    # Runs the perf harness scenarios (src/app/perf/scenarios/) on the PR and
+    # Runs the perf harness scenarios (scripts/perf/scenarios/) on the PR and
     # its base, alternating on one runner, and writes the comparison to the
     # step summary and a PR comment. Report only: a hosted runner's numbers
     # are noisy, so a regression never fails this job. It fails when the
@@ -73,7 +78,7 @@ jobs:
       github.event.action != 'unlabeled' &&
       (github.event.action != 'labeled' || github.event.label.name == 'needs perf job')
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 360
     concurrency:
       group: perf-harness-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -92,13 +97,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target/perf-harness
+          workspaces: native -> target/perf-harness
           key: perf-harness
       - run: pnpm install --frozen-lockfile
       - name: Build the PR
         run: |
           node scripts/perf/harness.ts build \
-            --target-dir "$GITHUB_WORKSPACE/src-tauri/target/perf-harness" \
+            --target-dir "$GITHUB_WORKSPACE/native/target/perf-harness" \
             --app-out "$RUNNER_TEMP/head.app"
       - name: Build the base branch
         id: base
@@ -106,7 +111,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           git worktree add "$RUNNER_TEMP/base" "$(git merge-base "$BASE_SHA" HEAD)"
-          if [ ! -d "$RUNNER_TEMP/base/src/app/perf/scenarios" ]; then
+          if [ ! -d "$RUNNER_TEMP/base/scripts/perf/scenarios" ]; then
             echo "The base branch predates perf scenarios, so the PR is measured alone."
             echo "built=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -116,7 +121,7 @@ jobs:
           # The PR's script, with the PR build's target dir so compiled
           # dependencies are reused.
           node "$GITHUB_WORKSPACE/scripts/perf/harness.ts" build --root . \
-            --target-dir "$GITHUB_WORKSPACE/src-tauri/target/perf-harness" \
+            --target-dir "$GITHUB_WORKSPACE/native/target/perf-harness" \
             --app-out "$RUNNER_TEMP/base.app"
           echo "built=true" >> "$GITHUB_OUTPUT"
       - name: Compare with the base branch

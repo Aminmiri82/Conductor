@@ -33,7 +33,7 @@ jobs:
         run: |
           changed=$(git diff --name-only "$(git merge-base origin/main HEAD)" HEAD)
           echo "$changed"
-          unexpected=$(echo "$changed" | grep -vxE 'CHANGELOG\.md|package\.json|\.release-please-manifest\.json|src-tauri/tauri\.conf\.json|src-tauri/Cargo\.toml|src-tauri/Cargo\.lock' || true)
+          unexpected=$(echo "$changed" | grep -vxE 'CHANGELOG\.md|package\.json|\.release-please-manifest\.json|native/Cargo\.toml|native/Cargo\.lock' || true)
           if [ -n "$unexpected" ]; then
             echo "::error::A release PR should only bump versions, but it also changes: $unexpected"
             exit 1
@@ -46,7 +46,7 @@ jobs:
   check:
     if: ${{ !startsWith(github.head_ref || github.ref_name, 'release-please--') }}
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - name: Check PR title for automatic release notes
         if: github.event_name == 'pull_request'
@@ -63,19 +63,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: native
           key: checks
           # Saving takes about a minute and only main's caches reach other PRs.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
       - run: node scripts/release/check-version.ts
       - run: pnpm check
-      - run: git diff --exit-code -- src-tauri/Cargo.lock src/bindings.ts
+      - run: git diff --exit-code -- native/Cargo.lock
 
   windows:
     if: ${{ !startsWith(github.head_ref || github.ref_name, 'release-please--') }}
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -86,29 +86,23 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: native
           key: checks
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
-      # Catches installer breakage on the PR instead of in the release draft. A
-      # debug build skips LTO, which dominates release compile time.
-      - name: Build the installer
-        run: pnpm tauri build --debug --bundles nsis
+      - run: cargo build --manifest-path native/Cargo.toml --locked
 
   linux:
     if: ${{ !startsWith(github.head_ref || github.ref_name, 'release-please--') }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Install Tauri's Linux dependencies
-        timeout-minutes: 10
+      - name: Install GPUI build dependencies
         run: |
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
-            pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libfuse2
-          pkg-config --print-errors --exists 'gdk-3.0 >= 3.22' webkit2gtk-4.1
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libxcb1-dev libvulkan-dev libssl-dev libzstd-dev clang
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -117,10 +111,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: native
           key: checks
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
-      - name: Build the packages
-        run: pnpm tauri build --debug --bundles deb,appimage
+      - run: cargo build --manifest-path native/Cargo.toml --locked

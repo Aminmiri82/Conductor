@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "tauri": {
+    "conductor-agent": {
       "command": "node",
-      "args": ["node_modules/@hypothesi/tauri-mcp-server/dist/index.js"]
+      "args": ["scripts/agent/mcp.ts"]
     }
   }
 }

@@ -10,7 +10,7 @@ existing databases in place.
 ## Where The Data Lives
 
 Release and debug builds use separate data directories, so a dev run never
-touches installed collections or secrets. [`lib.rs`](../../src-tauri/src/lib.rs)
+touches installed collections or secrets. [`lib.rs`](../../native/src/lib.rs)
 picks the directory. On macOS:
 
 - Release: `~/Library/Application Support/com.yaramiri.conductor/`
@@ -27,10 +27,10 @@ Agents use `pnpm agent:start`, which does this for them (see the
 
 ## Changing The Schema
 
-[`migrations.rs`](../../src-tauri/src/storage/migrations.rs) creates new
+[`migrations.rs`](../../native/src/storage/migrations.rs) creates new
 databases and upgrades old ones. Every schema change needs both:
 
-1. Update [`schema/001_initial.sql`](../../src-tauri/src/storage/schema/001_initial.sql),
+1. Update [`schema/001_initial.sql`](../../native/src/storage/schema/001_initial.sql),
    which stays the full current schema for new databases.
 2. Add an upgrade step in `schema/` and run it from `migrations.rs`, so
    existing databases reach the same shape without losing rows.

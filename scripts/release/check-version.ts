@@ -5,16 +5,11 @@ const json = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8"));
 const version = json<{ version: string }>("package.json").version;
 assert.match(version, /^\d+\.\d+\.\d+$/);
 assert.equal(
-  json<{ version: string }>("src-tauri/tauri.conf.json").version,
-  version,
-  "Tauri version differs",
-);
-assert.equal(
   json<{ ".": string }>(".release-please-manifest.json")["."],
   version,
   "Release manifest version differs",
 );
-const cargo = readFileSync("src-tauri/Cargo.toml", "utf8");
+const cargo = readFileSync("native/Cargo.toml", "utf8");
 const packageSection = cargo.match(
   /^\[package\]\s*\n([\s\S]*?)(?=^\[|$(?![\s\S]))/m,
 )?.[1];
@@ -23,7 +18,7 @@ assert.equal(
   version,
   "Cargo version differs",
 );
-const lock = readFileSync("src-tauri/Cargo.lock", "utf8");
+const lock = readFileSync("native/Cargo.lock", "utf8");
 const app = lock
   .split("[[package]]")
   .find((section) => /^name = "conductor"$/m.test(section));
