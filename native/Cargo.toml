@@ -51,7 +51,3 @@ debug = 0
 
 [profile.release]
 strip = "symbols"
-
-lto = "thin"
-opt-level = "s"
-codegen-units = 1
