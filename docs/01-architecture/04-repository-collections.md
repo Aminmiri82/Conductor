@@ -23,26 +23,65 @@ at the root holds the collection UUID, folders and auth. Conductor only reads
 `conductorFormat: 2`. Commit the generated `.gitignore` with the shared files.
 It excludes `*.local.json`, temporary files and recovery links.
 
+## Data Flow
+
+```mermaid
+flowchart TD
+    R[Root manifest and request groups] --> C[Checkout SQLite cache]
+    V[Collection defaults] --> M[Merge each scope by key]
+    E[Environment defaults] --> M
+    L[Ignored local files] -->|Local key wins| M
+    M --> C
+    C --> U[Sidebar and editors]
+    U -->|Save via Rust| W[Checked file writes]
+    W -->|Request or folder| R
+    W -->|Ordinary variable edit| L
+    W -->|Reviewed publication| V
+    W -->|Reviewed publication| E
+    C --> S[Resolve selected environment then collection]
+    G[Device globals] -->|Last fallback| S
+    S --> T[Send or resolved cURL]
+```
+
 ## Variables And Secrets
 
 [Variable files](../../src-tauri/src/commands/collections/repository/values.rs)
-pair by filename. In the example, `dev.local.json` overrides shared defaults
-in `dev.json`, while `prod.local.json` defines a private environment. Rename
-both files together on disk. If a branch drops the shared file, the local
-one becomes a private environment until the shared file returns.
+pair by filename. Both files use the same key-to-value layout. The local
+entry wins whenever the key exists, including when its value is `null`.
+Only removing the override restores the public default.
 
-Use lowercase letters, digits and hyphens for environment filenames. The
-optional `$name` changes the display name. Without a shared `$id`, Conductor
-uses the path within the checkout to recognize a returning environment.
+| Key | `dev.json` | `dev.local.json` | Effective value |
+| --- | --- | --- | --- |
+| host | `"team"` | `"localhost"` | `"localhost"` |
+| region | `"west"` | absent | `"west"` |
+| token | `null` | `"mine"` | `"mine"` |
+| account | `"demo"` | `null` | Missing, blocks fallback |
 
-In a shared file, `{"baseUrl": "http://localhost", "token": null}` supplies a
-default URL and requires a local token. Conductor adds missing secrets as
-blank local entries without overwriting existing values.
+A shared `null` requires a private value. Refresh fills missing keys with
+blank local entries. [Resolution](../../src-tauri/src/commands/variables.rs)
+prefers the selected environment, then the collection, then device globals.
+An empty or disabled required value blocks fallback to a lower scope.
 
-[Resolution](../../src-tauri/src/commands/variables.rs) prefers the selected
-environment, then the collection, then device globals. A missing, empty or
-disabled required secret **blocks fallback** to the same key in a lower scope.
-Private copies preserve this behavior with `"required": true`.
+[Making an environment private](../../src-tauri/src/commands/collections/repository/values/private.rs)
+saves the merged values locally before removing the shared file. Filled,
+enabled secrets become strings. Missing requirements become `null`.
+Disabled values can use an object to retain the value and enabled state.
+A disabled requirement keeps its fallback protection. Older objects with
+`sensitive` or `required` remain readable.
+
+Use lowercase letters, digits and hyphens for environment filenames.
+The filename supplies the name. For example, entering `Team Dev` creates
+`team-dev.json` or `team-dev.local.json` and displays `team-dev`. Conductor
+adds a numeric suffix to new names that collide. An in-app rename moves
+both files together and refuses to overwrite either destination.
+
+The checkout remembers each path across branch switches. If you rename
+files outside Conductor, move both siblings together and select the new
+environment again. The JSON contains only variables.
+
+**Delete** removes both files for that environment. A branch switch that
+removes only the shared file leaves the private file intact. It appears as a
+private environment until the shared file returns.
 
 Ordinary edits write local overrides. Masking only changes what appears on
 screen. Before writing private values in a Git checkout, Conductor checks

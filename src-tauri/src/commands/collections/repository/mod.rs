@@ -524,13 +524,27 @@ fn connect_inner(
                 publish_source = source_id.map(str::to_owned);
             }
 
+            // The first scan needs the source IDs to pair reviewed local values
+            // with their installed files, including after an interrupted publish.
+            if let Some(source) = &publish_source {
+                if published.is_none() {
+                    let projection =
+                        publish_projection(connection, source, expected.as_deref().unwrap(), None)?;
+                    published = Some((projection.credentials, projection.scopes));
+                }
+            }
+            let identities = published
+                .iter()
+                .flat_map(|(_, scopes)| scopes)
+                .filter_map(|scope| Some((scope.path.clone(), scope.environment_id.clone()?)))
+                .collect();
             let before = Watch::read(root)?;
             let (files, groups, mut issues) = scan(
                 root,
                 expected.as_deref(),
                 &StoredFiles::new(),
                 &Groups::new(),
-                &HashMap::new(),
+                &identities,
             )?;
             if has_repository {
                 if let Some((source_id, approved)) = source {
@@ -547,21 +561,7 @@ fn connect_inner(
                 }
             }
             values::ensure_ignore(root)?;
-            if let Some(source) = publish_source {
-                // On a retry the shared files are already installed. Rebuild only
-                // from the original collection and restore declared keys below.
-                let (credentials, scopes) = match published {
-                    Some(result) => result,
-                    None => {
-                        let projection = publish_projection(
-                            connection,
-                            &source,
-                            expected.as_deref().unwrap(),
-                            None,
-                        )?;
-                        (projection.credentials, projection.scopes)
-                    }
-                };
+            if let (Some(source), Some((credentials, scopes))) = (publish_source, published) {
                 let local = values::publish_local(
                     connection,
                     &source,
@@ -773,6 +773,9 @@ fn unlink(
     }
     let root = Path::new(&link.root);
     let _lock = lock_root(root)?;
+    if !repository_exists(root)? {
+        return Ok((detach(db, id)?, None));
+    }
     let folder = root.join(".conductor");
     let verify = || -> Result<(), StorageError> {
         read_manifest(root, Some(&link.manifest_id))?;
@@ -1416,7 +1419,7 @@ fn scan(
         unreachable!()
     };
     if let Some(bytes) = format::read(root, values::COLLECTION)? {
-        let vars = format::parse_variables(&bytes, None)
+        let vars = format::parse_variables(&bytes)
             .map_err(|error| format::at_path(values::COLLECTION, error))?;
         data.values = vars.values;
         data.secrets = vars.secrets;
@@ -1441,13 +1444,17 @@ fn scan(
             .get(path)
             .map(|file| remote_id(&file.id))
             .or_else(|| archived.get(path).map(|id| remote_id(id)));
-        let entity = Entity::Environment(format::parse_variables(
-            &contents,
-            Some((values::environment_stem(path), previous)),
-        )?);
+        let vars = format::parse_variables(&contents)?;
+        let entity = Entity::Environment(format::Environment {
+            id: previous
+                .map(str::to_owned)
+                .unwrap_or_else(|| Uuid::new_v4().to_string()),
+            name: values::environment_stem(path).into(),
+            values: vars.values,
+            secrets: vars.secrets,
+        });
         Ok(File { contents, entity })
     };
-    let mut environments: HashMap<String, Vec<(String, File)>> = HashMap::new();
     let paths = format::list(root, "requests")?
         .into_iter()
         .chain(format::list(root, "variables/environments")?);
@@ -1481,10 +1488,7 @@ fn scan(
                     environment_file(&path, old.contents.clone())?
                 }
             };
-            environments
-                .entry(file.entity.id().into())
-                .or_default()
-                .push((path, file));
+            files.insert(path, file);
             continue;
         }
         let parsed = read.and_then(|contents| {
@@ -1635,18 +1639,6 @@ fn scan(
         }
     }
 
-    for (id, entries) in environments {
-        if entries.len() == 1 {
-            files.extend(entries);
-        } else {
-            for (path, _) in entries {
-                issues.push(format!("{path}: Duplicate environment ID {id}.").into());
-                if let Some(old) = stored.get(&path).filter(|old| remote_id(&old.id) == id) {
-                    files.insert(path.clone(), environment_file(&path, old.contents.clone())?);
-                }
-            }
-        }
-    }
     if bytes_read > MAX_REPOSITORY_BYTES && !duplicate {
         return Err(input(REPOSITORY_SIZE_ERROR));
     }
@@ -1689,7 +1681,7 @@ pub(crate) fn mutate<T>(
     let result = (|| {
         let result = operation(connection)?;
         let after = project(connection)?;
-        let (edited, next_groups, edits) = plan_projection(
+        let (edited, next_groups, mut edits) = plan_projection(
             root,
             &before,
             &after,
@@ -1731,6 +1723,30 @@ pub(crate) fn mutate<T>(
         let membership_changed = environment_edits
             .clone()
             .any(|edit| edit.old.is_none() || edit.next.is_none());
+        // A user deletion owns both siblings. An external removal during
+        // refresh must leave the ignored file alone across branch switches.
+        if membership_changed {
+            let mut local_deletes = Vec::new();
+            for edit in &mut edits {
+                if edit.next.is_some() || !edit.path.starts_with("variables/environments/") {
+                    continue;
+                }
+                let path = values::local_path(Some(values::environment_stem(&edit.path)));
+                if let Some(old) = format::read(root, &path)? {
+                    values::check_private(root, &[&path])?;
+                    // Back up only the public file so a failed second delete can
+                    // restore it without ever linking private bytes into Git.
+                    edit.order = 0;
+                    local_deletes.push(Edit {
+                        order: 1,
+                        path,
+                        old: Some(old),
+                        next: None,
+                    });
+                }
+            }
+            edits.extend(local_deletes);
+        }
         let watch = watch.filter(|watch| {
             !membership_changed && !duplicate_key && watch.matches_before(root, &edits)
         });
@@ -1813,7 +1829,7 @@ fn apply_edits(
                 .map(|(_, _, backup)| backup.display().to_string())
                 .collect();
             return Err(input(format!(
-                "{error}\nRequest groups can be recovered from:\n{}",
+                "{error}\nFiles can be recovered from:\n{}",
                 locations.join("\n")
             )));
         }

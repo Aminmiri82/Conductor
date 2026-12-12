@@ -51,7 +51,6 @@ type Entries = BTreeMap<String, LocalValue>;
 pub(super) struct LocalValues {
     collection: Entries,
     environments: BTreeMap<String, EnvironmentEntries>,
-    names: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
@@ -60,6 +59,7 @@ struct EnvironmentEntries(#[serde(deserialize_with = "format::unique_keys")] Ent
 #[derive(Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 enum LocalValue {
+    Missing,
     Plain(String),
     Options(ValueOptions),
 }
@@ -71,11 +71,11 @@ impl<'de> Deserialize<'de> for LocalValue {
             type Value = LocalValue;
 
             fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                formatter.write_str("a string or an object with local value options")
+                formatter.write_str("a string, null or an object with local value options")
             }
 
             fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-                Ok(LocalValue::new(String::new(), true, true))
+                Ok(LocalValue::Missing)
             }
 
             fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
@@ -132,6 +132,9 @@ impl LocalValue {
     // A formerly shared requirement must keep blocking lower scopes when
     // the environment moves to a standalone private file.
     fn required(value: String, enabled: bool) -> Self {
+        if value.is_empty() {
+            return Self::Missing;
+        }
         Self::Options(ValueOptions {
             value,
             enabled,
@@ -140,8 +143,33 @@ impl LocalValue {
         })
     }
 
+    // A filled, enabled value already wins over every lower scope.
+    fn standalone(value: &str, enabled: bool) -> Self {
+        if enabled && !value.is_empty() {
+            Self::Plain(value.into())
+        } else {
+            Self::required(value.into(), enabled)
+        }
+    }
+
+    fn edited(
+        prior: Option<&Self>,
+        value: &str,
+        enabled: bool,
+        sensitive: bool,
+        shared_required: bool,
+    ) -> Self {
+        if shared_required {
+            Self::new(value.into(), enabled, false)
+        } else if prior.is_some_and(Self::is_required) {
+            Self::standalone(value, enabled)
+        } else {
+            Self::new(value.into(), enabled, sensitive)
+        }
+    }
+
     fn is_required(&self) -> bool {
-        matches!(self, Self::Options(options) if options.required)
+        matches!(self, Self::Missing) || matches!(self, Self::Options(options) if options.required)
     }
 
     fn from_row(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Self> {
@@ -156,6 +184,7 @@ impl LocalValue {
 
     fn fields(&self) -> (&str, bool, bool) {
         match self {
+            Self::Missing => ("", true, true),
             Self::Plain(value) => (value, true, false),
             Self::Options(value) => (&value.value, value.enabled, value.sensitive),
         }
@@ -381,16 +410,6 @@ fn read_file(root: &Path, path: &str) -> Result<(Option<Vec<u8>>, Entries), Stor
     let mut entries = Entries::new();
     if let Some(contents) = &bytes {
         entries = format::decode_local_json::<EnvironmentEntries>(path, contents)?.0;
-        if path != LOCAL {
-            if let Some(name) = entries.remove("$name") {
-                if !matches!(name,LocalValue::Plain(ref n) if !n.trim().is_empty()) {
-                    return Err(input(format!("Invalid $name in {path}")));
-                }
-                validate_entries(&entries)?;
-                entries.insert("$name".into(), name);
-                return Ok((bytes, entries));
-            }
-        }
         validate_entries(&entries)?;
     }
     Ok((bytes, entries))
@@ -438,9 +457,6 @@ fn load_local(root: &Path, files: Option<&Files>) -> Result<(LocalValues, bool),
             local.collection = entries;
         } else {
             let stem = private_stem(&path);
-            if let Some(LocalValue::Plain(name)) = entries.remove("$name") {
-                local.names.insert(stem.into(), name);
-            }
             local
                 .environments
                 .insert(stem.into(), EnvironmentEntries(entries));
@@ -470,7 +486,7 @@ fn write_override(
     before: &Entries,
     after: &Entries,
 ) -> Result<(), StorageError> {
-    if after.keys().all(|key| key == "$name") {
+    if after.is_empty() {
         check_private(root, &[path])?;
         format::replace(root, path, bytes, None)?;
         return format::sync_directories(root, [path]);
@@ -589,7 +605,10 @@ fn write_json(
 
 pub(super) fn write_local(root: &Path, values: &LocalValues) -> Result<(), StorageError> {
     for stem in std::iter::once(None).chain(values.environments.keys().map(|s| Some(s.as_str()))) {
-        let Some(incoming) = values.entries(stem).filter(|map| !map.is_empty()) else {
+        let Some(incoming) = values
+            .entries(stem)
+            .filter(|map| stem.is_some() || !map.is_empty())
+        else {
             continue;
         };
         let path = local_path(stem);
@@ -764,7 +783,7 @@ fn cache_scope(
                 (
                     Some(value),
                     enabled && (!required || !value.is_empty()),
-                    sensitive || required,
+                    sensitive || required || format::sensitive_key(key),
                 )
             }
             None => (shared, shared.is_some(), required),
@@ -791,6 +810,7 @@ fn cache_scope(
                         value.is_some(),
                         shared.is_some(),
                         required,
+                        secrets.contains(key),
                     );
                     row.value != shown_value
                         || row.enabled != enabled
@@ -850,7 +870,7 @@ fn cached_entries(
     scope: &str,
 ) -> Result<Entries, StorageError> {
     let mut statement = connection.prepare_cached(
-        "SELECT key, value, enabled, sensitive, local_required FROM repository_variables
+        "SELECT key, value, enabled, sensitive AND NOT required_secret, local_required FROM repository_variables
          WHERE collection_id = ? AND scope_id = ? AND local",
     )?;
     let rows = statement.query_map(params![collection_id, scope], |row| {
@@ -867,6 +887,10 @@ pub(super) fn write_new_environments<'a>(
 ) -> Result<(), StorageError> {
     for (path, file) in files {
         let scope = local_id(collection_id, file.entity.id());
+        connection.execute(
+            "UPDATE environments SET name=? WHERE id=?",
+            params![environment_stem(path), scope],
+        )?;
         let entries = cached_entries(connection, collection_id, &scope)?;
         if !entries.is_empty() {
             let path = local_path(Some(environment_stem(path)));
@@ -913,7 +937,7 @@ pub(crate) fn list(
     target: &Target,
 ) -> Result<Vec<VariableEntry>, StorageError> {
     let mut statement = connection.prepare_cached(
-        "SELECT key, value, enabled, sensitive, local, shared_value IS NOT NULL, required_secret OR local_required
+        "SELECT key, value, enabled, sensitive, local, shared_value IS NOT NULL, required_secret OR local_required, required_secret
          FROM repository_variables WHERE collection_id = ?1 AND scope_id = ?2
            AND NOT EXISTS (SELECT 1 FROM environments WHERE id = ?2 AND archived)
          ORDER BY key",
@@ -923,7 +947,14 @@ pub(crate) fn list(
         let enabled: bool = row.get(2)?;
         let has_shared: bool = row.get(5)?;
         let required = row.get(6)?;
-        let (origin, presentation) = display(&value, enabled, row.get(4)?, has_shared, required);
+        let (origin, presentation) = display(
+            &value,
+            enabled,
+            row.get(4)?,
+            has_shared,
+            required,
+            row.get(7)?,
+        );
         Ok(VariableEntry {
             key: row.get(0)?,
             value,
@@ -943,6 +974,7 @@ fn display(
     local: bool,
     has_shared: bool,
     required: bool,
+    shared_required: bool,
 ) -> (VariableOrigin, VariablePresentation) {
     let origin = if required && (!enabled || value.is_empty()) {
         VariableOrigin::MissingSecret
@@ -954,11 +986,12 @@ fn display(
     (
         origin,
         VariablePresentation {
-            fixed_key: has_shared || required,
+            fixed_key: has_shared || shared_required,
             edit_shared: has_shared && !required,
             removal: match origin {
                 VariableOrigin::Shared => VariableRemoval::None,
-                VariableOrigin::Local if has_shared => VariableRemoval::UseShared,
+                _ if has_shared => VariableRemoval::UseShared,
+                _ if shared_required && value.is_empty() => VariableRemoval::None,
                 _ => VariableRemoval::Local,
             },
         },
@@ -980,20 +1013,14 @@ impl Target {
     fn read_environment<'a>(
         &self,
         paths: &'a BTreeMap<String, String>,
-    ) -> Result<(&'a str, Vec<u8>, format::Environment), StorageError> {
+    ) -> Result<(&'a str, Vec<u8>, Shared), StorageError> {
         let stale = || {
             input("The environment file changed. Refresh the repository before editing its variables.")
         };
         let path = paths.get(&self.scope_id).ok_or_else(stale)?;
         let bytes = format::read(&self.root, path)?.ok_or_else(stale)?;
-        let environment = format::parse_variables(
-            &bytes,
-            Some((environment_stem(path), Some(remote_id(&self.scope_id)))),
-        )
-        .map_err(|error| format::at_path(path, error))?;
-        if environment.id != remote_id(&self.scope_id) {
-            return Err(stale());
-        }
+        let environment =
+            format::parse_variables(&bytes).map_err(|error| format::at_path(path, error))?;
         Ok((path, bytes, environment))
     }
 }
@@ -1011,24 +1038,13 @@ fn shared_file(
         let shared = if bytes.is_empty() {
             Shared::default()
         } else {
-            let data = format::parse_variables(&bytes, None)?;
-            Shared {
-                values: data.values,
-                secrets: data.secrets,
-            }
+            format::parse_variables(&bytes)?
         };
         return Ok((COLLECTION.into(), bytes, shared));
     }
     let paths = environment_paths(connection, &target.collection_id)?;
     let (path, bytes, environment) = target.read_environment(&paths)?;
-    Ok((
-        path.into(),
-        bytes,
-        Shared {
-            values: environment.values,
-            secrets: environment.secrets,
-        },
-    ))
+    Ok((path.into(), bytes, environment))
 }
 
 pub(crate) fn read_shared(
@@ -1233,11 +1249,10 @@ fn update(
         let paths = environment_paths(connection, &target.collection_id)?;
         local_path(target.environment_key(&paths)?)
     };
-    let (bytes, mut before) = read_file(&target.root, &path)?;
+    let (bytes, before) = read_file(&target.root, &path)?;
     if bytes.is_none() && target.private_file.is_some() {
         return Err(input("Private environment no longer exists."));
     }
-    before.remove("$name");
     let mut entries = before.clone();
     let shared = projection(connection, &target.collection_id, &target.scope_id)?;
     operation(&mut entries, &shared.secrets)?;
@@ -1345,15 +1360,13 @@ fn edit_file(
                         )));
                         }
                     }
-                    let updated = if entries.get(key).is_some_and(LocalValue::is_required) {
-                        LocalValue::required(value.to_owned(), enabled)
-                    } else {
-                        LocalValue::new(
-                            value.to_owned(),
-                            enabled,
-                            sensitive || required.contains(key),
-                        )
-                    };
+                    let updated = LocalValue::edited(
+                        entries.get(key),
+                        value,
+                        enabled,
+                        sensitive,
+                        required.contains(key),
+                    );
                     entries.insert(key.into(), updated);
                 }
             }
@@ -1376,13 +1389,14 @@ pub(crate) fn set_script_values(
     for writes in groups.into_values() {
         update(connection, writes[0].0, None, |entries, required| {
             for (_, key, value) in &writes {
-                let sensitive = required.contains(*key)
-                    || entries.get(*key).is_some_and(|prior| prior.fields().2);
-                let updated = if entries.get(*key).is_some_and(LocalValue::is_required) {
-                    LocalValue::required((*value).into(), true)
-                } else {
-                    LocalValue::new((*value).into(), true, sensitive)
-                };
+                let prior = entries.get(*key);
+                let updated = LocalValue::edited(
+                    prior,
+                    value,
+                    true,
+                    prior.is_some_and(|v| v.fields().2),
+                    required.contains(*key),
+                );
                 entries.insert((*key).into(), updated);
             }
             Ok(())
@@ -1398,8 +1412,7 @@ pub(crate) fn stage_environment_copy(
 ) -> Result<(), StorageError> {
     let paths = environment_paths(connection, &source.collection_id)?;
     let stem = source.environment_key(&paths)?;
-    let (_, mut local) = read_file(&source.root, &local_path(stem))?;
-    local.remove("$name");
+    let (_, local) = read_file(&source.root, &local_path(stem))?;
     let shared = projection(connection, &source.collection_id, &source.scope_id)?;
     cache_scope(
         connection,
@@ -1601,7 +1614,7 @@ pub(super) fn share_source(
             Entity::Environment(environment) => format::validate_environment(environment)?,
             Entity::Request(_) => unreachable!(),
         }
-        file.contents = format::encode(&file.entity)?;
+        file.contents = file.entity.encode()?;
     }
     if approved.is_some_and(|approved| approved != scopes) {
         return Err(input(
@@ -1633,9 +1646,7 @@ pub(super) fn publish_local(
     };
     for (key, value) in inline {
         if manifest.secrets.contains(&key) {
-            local
-                .collection
-                .insert(key, LocalValue::new(value, true, true));
+            local.collection.insert(key, LocalValue::Plain(value));
         }
     }
     // A retry can follow a partial install. The installed public files,
@@ -1655,17 +1666,14 @@ pub(super) fn publish_local(
                 "Environment files changed during publication. Review them before retrying.",
             ));
         }
-        let mut entries = source_values(connection, source, Some(id))?;
+        let entries = source_values(connection, source, Some(id))?;
         validate_entries(&entries)?;
-        // Also create an empty private environment and preserve its display name.
-        entries.insert("$name".into(), LocalValue::Plain(scope.name.clone()));
         local.environments.insert(
             environment_stem(&scope.path).into(),
             EnvironmentEntries(entries),
         );
     }
     for (environment, values, secrets) in shared_scopes(files) {
-        let entries = local.entries_mut(environment.map(|environment| environment.stem));
         for (key, value) in source_values(
             connection,
             source,
@@ -1674,14 +1682,18 @@ pub(super) fn publish_local(
             let (current, enabled, _) = value.fields();
             if !enabled || values.get(&key).is_none_or(|shared| shared != current) {
                 let local_value = if secrets.contains(&key) {
-                    LocalValue::new(current.into(), enabled, true)
+                    LocalValue::new(current.into(), enabled, false)
                 } else {
                     value
                 };
-                entries.insert(key, local_value);
+                local
+                    .entries_mut(environment.map(|env| env.stem))
+                    .insert(key, local_value);
             }
         }
-        validate_entries(entries)?;
+        if let Some(entries) = local.entries(environment.map(|env| env.stem)) {
+            validate_entries(entries)?;
+        }
     }
     Ok(local)
 }

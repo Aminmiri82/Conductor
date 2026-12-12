@@ -331,12 +331,7 @@ export function VariablesPane({
   function removeVariable(index: number, refocus = false) {
     const rows = session.current?.rows ?? variables;
     const row = rows[index];
-    if (
-      !row ||
-      row.presentation?.removal === "none" ||
-      (row.origin === "missingSecret" && !row.value)
-    )
-      return;
+    if (!row || row.presentation?.removal === "none") return;
     if (refocus && rows.length > 1) {
       focusRow.current = Math.min(index, rows.length - 2);
     }
@@ -489,6 +484,16 @@ export function VariablesPane({
     setRenaming({ environmentId, at });
   }
 
+  // Moving or renaming files changes the device preference key.
+  function keepMaskedValues(from: string, to: string, rows: VariableEntry[]) {
+    const source = { scope: "environment", environmentId: from } as const;
+    for (const row of rows) {
+      if (isMasked(source, row.key, row.sensitive)) {
+        setMasked({ scope: "environment", environmentId: to }, row.key, true);
+      }
+    }
+  }
+
   async function finishRename(environmentId: string, draft: string | null) {
     // A field that closes because another rename started (a new environment
     // made while this one was being named) must not end that one.
@@ -499,13 +504,30 @@ export function VariablesPane({
     const current = environments.find((e) => e.id === environmentId)?.name;
     if (!name || name === current) return;
     try {
+      await requireVariableSave(flush);
+      let renamedId: string;
       try {
-        await api.renameEnvironment(environmentId, name);
+        renamedId = await api.renameEnvironment(environmentId, name);
+        if (renamedId !== environmentId) {
+          const rows =
+            selectedEnvironmentId === environmentId
+              ? variables
+              : await api.listVariables({
+                  scope: "environment",
+                  environmentId: renamedId,
+                });
+          keepMaskedValues(environmentId, renamedId, rows);
+        }
       } finally {
-        if (environments.find((row) => row.id === environmentId)?.privateFile)
-          await useWorkspaceStore.getState().refreshRepositories();
+        if (linked) await useWorkspaceStore.getState().refreshRepositories();
       }
       await loadEnvironments();
+      if (renamedId !== environmentId) {
+        if (selectedEnvironmentId === environmentId)
+          chooseEnvironment(renamedId);
+        if (activeEnvironmentId === environmentId)
+          await selectEnvironment(selectedCollectionId, renamedId);
+      }
     } catch (error) {
       useWorkspaceStore.getState().setError(error);
     }
@@ -549,13 +571,12 @@ export function VariablesPane({
       )
         return;
       await requireVariableSave(flush);
-      await showEnvironment(
-        await changePrivateEnvironment({
-          kind: "move",
-          environmentId: selectedEnvironment.id,
-        }),
-        true,
-      );
+      const id = await changePrivateEnvironment({
+        kind: "move",
+        environmentId: selectedEnvironment.id,
+      });
+      keepMaskedValues(selectedEnvironment.id, id, variables);
+      await showEnvironment(id, true);
     } catch (error) {
       useWorkspaceStore.getState().setError(error);
     } finally {
@@ -601,7 +622,7 @@ export function VariablesPane({
       file
         ? `Delete .conductor/${file}? This deletes its local values.`
         : linked
-          ? `Remove environment "${name}" from the repository? Any remaining local file becomes a private environment.`
+          ? `Delete environment "${name}"? This removes the public file and all private values on this device.`
           : `Delete environment "${name}"?`,
       { kind: "warning" },
     );
@@ -611,7 +632,7 @@ export function VariablesPane({
       try {
         await api.deleteEnvironment(deletedId);
       } finally {
-        if (file) await useWorkspaceStore.getState().refreshRepositories();
+        if (linked) await useWorkspaceStore.getState().refreshRepositories();
       }
       await loadEnvironments();
       // Deleting the active environment leaves the collection with none
@@ -829,12 +850,16 @@ export function VariablesPane({
         </p>
       ) : null}
       {repositoryBacked && target ? (
-        <div
-          className="mb-3 truncate text-xs text-[var(--app-dim)]"
-          title={`.conductor/${localFile}`}
-        >
-          {privateFile ? "Private environment" : "Private edits"} ·{" "}
-          <code>{localFile}</code>
+        <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--app-dim)]">
+          {sharedFile && (
+            <span className="truncate" title={`.conductor/${sharedFile}`}>
+              Public · <code>{sharedFile}</code>
+            </span>
+          )}
+          <span className="truncate" title={`.conductor/${localFile}`}>
+            {privateFile ? "Private environment" : "Private overrides"} ·{" "}
+            <code>{localFile}</code>
+          </span>
         </div>
       ) : null}
       {dialog ? (

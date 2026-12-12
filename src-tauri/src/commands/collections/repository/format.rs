@@ -287,38 +287,11 @@ pub(super) fn shared_map<'a>(
         .collect()
 }
 
-impl Serialize for Environment {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = shared_map(&self.values, &self.secrets);
-        map.insert("$id", Some(&self.id));
-        map.insert("$name", Some(&self.name));
-        map.serialize(serializer)
-    }
-}
-
 #[derive(Deserialize)]
 struct Variables(#[serde(deserialize_with = "unique_keys")] BTreeMap<String, Option<String>>);
 
-pub(super) fn parse_variables(
-    bytes: &[u8],
-    identity: Option<(&str, Option<&str>)>,
-) -> Result<Environment, StorageError> {
-    let Variables(mut map) = decode_json(bytes)?;
-    let mut metadata = |key: &str| match map.remove(key) {
-        Some(Some(value)) => Ok(Some(value)),
-        Some(None) => Err(invalid(format!("{key} cannot be null"))),
-        None => Ok(None),
-    };
-    let (id, name) = if let Some((stem, previous)) = identity {
-        let id = metadata("$id")?
-            .or_else(|| previous.map(str::to_owned))
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
-        let name = metadata("$name")?.unwrap_or_else(|| stem.into());
-        validate_identity(&id, &name)?;
-        (id, name)
-    } else {
-        (String::new(), String::new())
-    };
+pub(super) fn parse_variables(bytes: &[u8]) -> Result<super::values::Shared, StorageError> {
+    let Variables(map) = decode_json(bytes)?;
     let mut values = BTreeMap::new();
     let mut secrets = BTreeSet::new();
     for (key, value) in map {
@@ -329,12 +302,7 @@ pub(super) fn parse_variables(
         }
     }
     validate_shared(&values, &secrets)?;
-    Ok(Environment {
-        id,
-        name,
-        values,
-        secrets,
-    })
+    Ok(super::values::Shared { values, secrets })
 }
 
 // Repository input is strict while the IPC and previously stored editor data
@@ -706,7 +674,7 @@ pub(super) fn validate_environment(environment: &Environment) -> Result<(), Stor
     validate_shared(&environment.values, &environment.secrets)
 }
 
-fn validate_shared(
+pub(super) fn validate_shared(
     values: &BTreeMap<String, String>,
     secrets: &BTreeSet<String>,
 ) -> Result<(), StorageError> {
@@ -726,10 +694,7 @@ fn validate_shared(
 }
 
 pub(super) fn valid_variable_key(key: &str) -> bool {
-    !matches!(key, "$id" | "$name")
-        && !key.is_empty()
-        && key == key.trim()
-        && !key.chars().any(char::is_control)
+    !key.is_empty() && key == key.trim() && !key.chars().any(char::is_control)
 }
 
 fn validate_identity(id: &str, name: &str) -> Result<(), StorageError> {
@@ -1373,19 +1338,16 @@ mod tests {
 
     #[test]
     fn environment_values_and_secret_keys_are_sorted_for_stable_diffs() {
-        let input = format!(
-            r#"{{"$name":"Development","$id":"{REQUEST_ID}","z":"last","a":"first","y-secret":null,"b-secret":null}}"#
-        );
-        let environment = parse_variables(input.as_bytes(), Some(("dev", None))).unwrap();
-        let bytes = encode(&environment).unwrap();
+        let input = br#"{"z":"last","a":"first","y-secret":null,"b-secret":null}"#;
+        let encode_dev = |bytes: &[u8]| {
+            let env = parse_variables(bytes).unwrap();
+            encode(&shared_map(&env.values, &env.secrets)).unwrap()
+        };
+        let bytes = encode_dev(input);
         let json = std::str::from_utf8(&bytes).unwrap();
-
         assert!(json.find("\"a\"").unwrap() < json.find("\"z\"").unwrap());
         assert!(json.find("b-secret").unwrap() < json.find("y-secret").unwrap());
-        assert_eq!(
-            encode(&parse_variables(&bytes, Some(("dev", None))).unwrap()).unwrap(),
-            bytes
-        );
+        assert_eq!(encode_dev(&bytes), bytes);
     }
 
     #[test]

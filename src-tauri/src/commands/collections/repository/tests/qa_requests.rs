@@ -703,7 +703,7 @@ fn publishing_inline_credentials_keeps_them_local_and_leaves_the_original_intact
     for field in ["username", "password"] {
         let key = format::variable_reference(auth[field].as_str().unwrap()).unwrap();
         assert_eq!(
-            local[key]["value"],
+            local[key],
             if field == "username" {
                 "fixture-user"
             } else {

@@ -70,7 +70,7 @@ export const commands = {
 	/**  `None` when the user cancels the dialog. */
 	pickAndImportPostmanCollection: () => __TAURI_INVOKE<ImportedCollection | null>("pick_and_import_postman_collection"),
 	renameCollection: (collectionId: string, name: string) => __TAURI_INVOKE<CollectionSummary[]>("rename_collection", { collectionId, name }),
-	renameEnvironment: (input: RenameEnvironmentInput) => __TAURI_INVOKE<null>("rename_environment", { input }),
+	renameEnvironment: (input: RenameEnvironmentInput) => __TAURI_INVOKE<string>("rename_environment", { input }),
 	/**
 	 *  Renames a folder. Requests are renamed by saving the request, since their
 	 *  name lives on the request row too.

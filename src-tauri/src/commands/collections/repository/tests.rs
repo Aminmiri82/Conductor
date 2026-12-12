@@ -366,7 +366,6 @@ fn review_regression_publishing_keeps_secret_named_defaults_out_of_the_shared_ma
 
     let manifest = format::parse_variables(
         &fs::read(root.0.join(".conductor").join(values::COLLECTION)).unwrap(),
-        None,
     )
     .unwrap();
     assert_eq!(
@@ -413,7 +412,6 @@ fn review_regression_publish_preview_keeps_user_selected_keys_private() {
                 .join(".conductor/variables/collection/collection.json"),
         )
         .unwrap(),
-        None,
     )
     .unwrap();
     assert!(manifest.values.is_empty());
@@ -429,7 +427,7 @@ fn review_regression_publish_preview_keeps_user_selected_keys_private() {
             )
             .unwrap()
         )
-        .unwrap()["host"]["value"],
+        .unwrap()["host"],
         "private-host",
     );
 }
@@ -477,11 +475,7 @@ fn publishing_shares_public_values_and_keeps_private_values_in_local_json() {
         .into_iter()
         .find(|path| !format::private_filename(path))
         .unwrap();
-    let shared = format::parse_variables(
-        &format::read(&root.0, &path).unwrap().unwrap(),
-        Some(("dev", None)),
-    )
-    .unwrap();
+    let shared = format::parse_variables(&format::read(&root.0, &path).unwrap().unwrap()).unwrap();
     assert_eq!(
         shared.values.get("host").map(String::as_str),
         Some("current-host")
@@ -496,7 +490,7 @@ fn publishing_shares_public_values_and_keeps_private_values_in_local_json() {
     assert!(private.contains("private-token"));
     let local: serde_json::Value = serde_json::from_str(&private).unwrap();
 
-    assert_eq!(local["token"]["value"], "private-token");
+    assert_eq!(local["token"], "private-token");
     assert!(!private.contains("current-host"));
     let values: String = connection
         .query_row(
@@ -1283,69 +1277,97 @@ fn private_token(connection: &Connection, scope: &str) -> Option<String> {
 }
 
 #[test]
-fn local_stems_survive_display_renames_and_repair_after_file_renames() {
+fn renaming_a_linked_environment_moves_the_pair_without_overwriting_existing_files() {
+    use crate::commands::{
+        models::PrivateEnvironmentAction as Action, variables::read_environments,
+    };
     let root = Scratch::new();
-    let mut connection = test_connection();
-    let link = connect(&mut connection, &root.0, true, None).unwrap();
-    let id = add_environment(&mut connection, &link.collection_id, "Development");
-    let data = root.0.join(".conductor");
-    let local_path = data.join("variables/environments/development.local.json");
-    let local = br#"{"token":"fixture-development"}"#;
-    fs::write(&local_path, local).unwrap();
-    refresh_all(&mut connection).unwrap();
-    assert_eq!(
-        private_token(&connection, &id).as_deref(),
-        Some("fixture-development")
-    );
+    let mut db = test_connection();
+    let cid = connect(&mut db, &root.0, true, None).unwrap().collection_id;
+    let id = add_environment(&mut db, &cid, "Team Dev");
+    let dir = root.0.join(".conductor/variables/environments");
+    let shared = br#"{"host":"team", "token":null}"#;
+    let local = br#"{"token":"private"}"#;
+    fs::write(dir.join("team-dev.json"), shared).unwrap();
+    fs::write(dir.join("team-dev.local.json"), local).unwrap();
+    fs::write(dir.join("prod.local.json"), b"{}").unwrap();
+    refresh_all(&mut db).unwrap();
+    let rename = |name: &str| Action::Rename {
+        environment_id: id.clone(),
+        name: name.into(),
+    };
+    assert!(values::private::apply(&mut db, rename("prod")).is_err());
+    assert_eq!(fs::read(dir.join("prod.local.json")).unwrap(), b"{}");
+    let renamed = values::private::apply(&mut db, rename("QA West")).unwrap();
+    assert!(!dir.join("team-dev.json").exists());
+    assert!(!dir.join("team-dev.local.json").exists());
+    assert_eq!(fs::read(dir.join("qa-west.json")).unwrap(), shared);
+    assert_eq!(fs::read(dir.join("qa-west.local.json")).unwrap(), local);
+    assert_eq!(private_token(&db, &renamed).as_deref(), Some("private"));
+    assert!(read_environments(&db)
+        .unwrap()
+        .iter()
+        .any(|env| env.name == "qa-west" && env.id == renamed));
+}
 
-    mutate(&mut connection, &link.collection_id, |connection| {
-        connection.execute(
-            "UPDATE environments SET name = 'New name' WHERE id = ?",
-            [&id],
-        )?;
-        Ok(())
-    })
-    .unwrap();
-    let original = data.join("variables/environments/development.json");
-    assert!(original.is_file());
-    assert_eq!(
-        private_token(&connection, &id).as_deref(),
-        Some("fixture-development")
-    );
-
-    fs::rename(original, data.join("variables/environments/renamed.json")).unwrap();
+#[test]
+fn externally_renamed_environment_leaves_unpaired_local_values_private() {
+    use crate::commands::{models::VariableTarget, variables::read_environments};
+    let root = Scratch::new();
+    let mut db = test_connection();
+    let cid = connect(&mut db, &root.0, true, None).unwrap().collection_id;
+    let id = add_environment(&mut db, &cid, "dev");
+    let dir = root.0.join(".conductor/variables/environments");
+    let local = dir.join("dev.local.json");
+    let original = br#"{"token":"private"}"#;
+    fs::write(&local, original).unwrap();
+    refresh_all(&mut db).unwrap();
     let target = values::target(
-        &connection,
-        &crate::commands::models::VariableTarget::Environment {
+        &db,
+        &VariableTarget::Environment {
             environment_id: id.clone(),
         },
     )
     .unwrap()
     .unwrap();
-    let error =
-        values::set_script_values(&connection, &[(target, "token", "stale-write")]).unwrap_err();
+    fs::rename(dir.join("dev.json"), dir.join("qa.json")).unwrap();
+    let error = values::set_script_values(&db, &[(target, "token", "stale-write")]).unwrap_err();
     assert!(error.to_string().contains("Refresh the repository"));
-    assert_eq!(fs::read(&local_path).unwrap(), local);
+    assert_eq!(fs::read(&local).unwrap(), original);
+    refresh_all(&mut db).unwrap();
+    let envs = read_environments(&db).unwrap();
+    assert_eq!(envs.len(), 2);
+    assert_eq!(private_token(&db, &id), None);
+    let private = envs.iter().find(|e| e.name == "dev").unwrap();
+    assert_eq!(private_token(&db, &private.id).as_deref(), Some("private"));
+    let qa = envs.iter().find(|e| e.name == "qa").unwrap();
+    assert_ne!(qa.id, id);
+    assert_eq!(private_token(&db, &qa.id), None);
+    fs::rename(local, dir.join("qa.local.json")).unwrap();
+    refresh_all(&mut db).unwrap();
+    assert_eq!(private_token(&db, &qa.id).as_deref(), Some("private"));
+}
 
-    refresh_all(&mut connection).unwrap();
-    assert_eq!(private_token(&connection, &id), None);
-    let envs = crate::commands::variables::read_environments(&connection).unwrap();
-    let private = envs.iter().find(|e| e.name == "development").unwrap();
-    assert_eq!(
-        private_token(&connection, &private.id).as_deref(),
-        Some("fixture-development")
-    );
-    assert_eq!(fs::read(&local_path).unwrap(), local);
-    fs::rename(
-        &local_path,
-        data.join("variables/environments/renamed.local.json"),
-    )
-    .unwrap();
-    refresh_all(&mut connection).unwrap();
-    assert_eq!(
-        private_token(&connection, &id).as_deref(),
-        Some("fixture-development")
-    );
+#[test]
+fn new_environment_names_come_from_the_allocated_filename() {
+    use crate::commands::variables::read_environments;
+    let root = Scratch::new();
+    let mut db = test_connection();
+    let cid = connect(&mut db, &root.0, true, None).unwrap().collection_id;
+    add_environment(&mut db, &cid, "Team Dev");
+    add_environment(&mut db, &cid, "Team-Dev");
+    let dir = root.0.join(".conductor/variables/environments");
+    for name in ["team-dev", "team-dev-2"] {
+        let bytes = fs::read(dir.join(format!("{name}.json"))).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            serde_json::json!({})
+        );
+        assert!(read_environments(&db)
+            .unwrap()
+            .iter()
+            .any(|env| env.name == name));
+    }
 }
 
 #[test]
@@ -1687,6 +1709,34 @@ fn link_and_unlink_keep_one_collection_and_its_effective_values_even_offline() {
         1
     );
     publish_preview(&db, &id).unwrap();
+}
+
+#[test]
+fn unlink_with_delete_keeps_cached_data_when_the_folder_is_already_gone() {
+    use crate::commands::{models::VariableTarget, variables::read_variables};
+    let root = Scratch::new();
+    let mut db = test_connection();
+    let id = connect(&mut db, &root.0, true, None).unwrap().collection_id;
+    add(&mut db, &id, "Health", None);
+    let folder = root.0.join(".conductor");
+    fs::write(folder.join(values::LOCAL), br#"{"host":"cached"}"#).unwrap();
+    refresh_all(&mut db).unwrap();
+
+    // A missing manifest alone must never authorize deleting the rest.
+    fs::remove_file(folder.join(MANIFEST)).unwrap();
+    let confirmed = Some(root_string(&root.0).unwrap());
+    assert!(unlink(&mut db, &id, confirmed).is_err());
+    assert!(folder.join(values::LOCAL).is_file());
+
+    fs::remove_dir_all(&folder).unwrap();
+    refresh_all(&mut db).unwrap();
+    let (local, warning) = unlink(&mut db, &id, confirmed).unwrap();
+    assert!(warning.is_none());
+    assert!(!linked(&db, &id).unwrap());
+    assert!(!folder.exists());
+    assert_eq!(local.tree.len(), 1);
+    let scope = VariableTarget::Collection { collection_id: id };
+    assert_eq!(read_variables(&db, &scope).unwrap()[0].value, "cached");
 }
 
 #[test]

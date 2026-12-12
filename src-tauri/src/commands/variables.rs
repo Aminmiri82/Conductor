@@ -273,29 +273,32 @@ fn copy_environment(
 pub fn rename_environment(
     input: RenameEnvironmentInput,
     state: State<'_, AppState>,
-) -> Result<(), CommandError> {
+) -> Result<String, CommandError> {
     let name = clean_environment_name(&input.name);
-    let now = Utc::now().to_rfc3339();
     Ok(state.database.with_connection(|connection| {
-        let collection_id = environment_owner(connection, &input.environment_id)?
-            .ok_or_else(environment_not_found)?;
-        if private_name(connection, &input.environment_id)?.is_some() {
+        let environment_id = input.environment_id;
+        environment_owner(connection, &environment_id)?.ok_or_else(environment_not_found)?;
+        if values::target(
+            connection,
+            &VariableTarget::Environment {
+                environment_id: environment_id.clone(),
+            },
+        )?
+        .is_some()
+        {
             return values::private::apply(
                 connection,
                 PrivateEnvironmentAction::Rename {
-                    environment_id: input.environment_id,
+                    environment_id,
                     name,
                 },
-            )
-            .map(drop);
+            );
         }
-        repository::mutate(connection, &collection_id, |connection| {
-            connection.execute(
-                "UPDATE environments SET name = ?, updated_at = ? WHERE id = ?",
-                params![name, now, input.environment_id],
-            )?;
-            Ok(())
-        })
+        connection.execute(
+            "UPDATE environments SET name = ?, updated_at = ? WHERE id = ?",
+            params![name, Utc::now().to_rfc3339(), environment_id],
+        )?;
+        Ok(environment_id)
     })?)
 }
 
@@ -305,32 +308,44 @@ pub fn delete_environment(
     environment_id: String,
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
-    Ok(state.database.with_connection(|connection| {
-        if private_name(connection, &environment_id)?.is_some() {
-            return values::private::apply(
-                connection,
-                PrivateEnvironmentAction::Delete { environment_id },
-            )
-            .map(drop);
-        }
-        let Some(collection_id) = environment_owner(connection, &environment_id)? else {
-            return Ok(());
-        };
-        repository::mutate(connection, &collection_id, |connection| {
-            let archived = connection.execute(
-                "UPDATE environments SET archived = 1 WHERE id = ?
+    Ok(state
+        .database
+        .with_connection(|connection| delete_environment_files(connection, environment_id))?)
+}
+
+pub(crate) fn delete_environment_files(
+    connection: &mut Connection,
+    environment_id: String,
+) -> Result<(), StorageError> {
+    if private_name(connection, &environment_id)?.is_some() {
+        return values::private::apply(
+            connection,
+            PrivateEnvironmentAction::Delete { environment_id },
+        )
+        .map(drop);
+    }
+    let Some(collection_id) = environment_owner(connection, &environment_id)? else {
+        return Ok(());
+    };
+    repository::mutate(connection, &collection_id, |connection| {
+        let archived = connection.execute(
+            "UPDATE environments SET archived = 1 WHERE id = ?
                  AND collection_id IN (SELECT collection_id FROM repository_links)",
+            params![environment_id],
+        )?;
+        if archived > 0 {
+            connection.execute(
+                "DELETE FROM repository_variables WHERE scope_id=?",
+                [&environment_id],
+            )?;
+        } else {
+            connection.execute(
+                "DELETE FROM environments WHERE id = ?",
                 params![environment_id],
             )?;
-            if archived == 0 {
-                connection.execute(
-                    "DELETE FROM environments WHERE id = ?",
-                    params![environment_id],
-                )?;
-            }
-            Ok(())
-        })
-    })?)
+        }
+        Ok(())
+    })
 }
 
 #[tauri::command(async)]

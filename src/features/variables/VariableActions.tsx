@@ -51,7 +51,7 @@ export function VariableActions({
       run: () => onEdit({ kind: "remove", target, key, value }),
     });
   }
-  if (onRemove && !missing && presentation?.removal !== "none") {
+  if (onRemove && presentation?.removal !== "none") {
     actions.push({
       title: reset
         ? "Remove private override and restore public value"
