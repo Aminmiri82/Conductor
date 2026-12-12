@@ -1,4 +1,10 @@
-import { PanelLeftClose, PanelLeftOpen, Settings } from "lucide-react";
+import {
+  Globe,
+  Lock,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -7,11 +13,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
 import {
-  activeEnvironmentIdFor,
-  useWorkspaceUiStore,
-} from "@/features/workspace/workspaceUiStore";
+  useActiveEnvironment,
+  useUnavailableEnvironment,
+  useWorkspaceStore,
+} from "@/features/workspace/workspaceStore";
 
 export function AppTopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const sidebarVisible = useWorkspaceStore((state) => state.sidebarVisible);
@@ -23,9 +29,8 @@ export function AppTopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const environments = allEnvironments.filter(
     (environment) => environment.collectionId === activeCollectionId,
   );
-  const activeEnvironmentId = useWorkspaceUiStore((state) =>
-    activeEnvironmentIdFor(state.workspaceUi, activeCollectionId),
-  );
+  const activeEnvironmentId = useActiveEnvironment(activeCollectionId)?.id;
+  const unavailable = useUnavailableEnvironment(activeCollectionId);
   const selectEnvironment = useWorkspaceStore(
     (state) => state.selectEnvironment,
   );
@@ -49,7 +54,9 @@ export function AppTopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
       </div>
       <div className="flex-1" />
       <Select
-        value={activeEnvironmentId ?? "__none__"}
+        value={
+          unavailable ? "__missing__" : (activeEnvironmentId ?? "__none__")
+        }
         onValueChange={(value) => {
           if (!activeCollectionId) return;
           void selectEnvironment(
@@ -59,14 +66,27 @@ export function AppTopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
         }}
         disabled={!activeCollectionId}
       >
-        <SelectTrigger className="h-8 w-48 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs">
+        <SelectTrigger
+          aria-label="Active environment"
+          className="h-8 w-52 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs"
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
+          {unavailable && (
+            <SelectItem disabled value="__missing__">
+              Environment unavailable
+            </SelectItem>
+          )}
           <SelectItem value="__none__">No environment</SelectItem>
           {environments.map((environment) => (
             <SelectItem key={environment.id} value={environment.id}>
-              {environment.name}
+              {environment.privateFile ? (
+                <Lock className="size-3.5" aria-label="Private" />
+              ) : environment.sharedFile ? (
+                <Globe className="size-3.5" aria-label="Public" />
+              ) : null}
+              <span className="truncate">{environment.name}</span>
             </SelectItem>
           ))}
         </SelectContent>

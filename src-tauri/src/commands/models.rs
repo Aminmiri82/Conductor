@@ -1,15 +1,55 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::stored_enum::stored_enum;
 
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CollectionSummary {
     pub id: String,
     pub name: String,
+    pub repository: Option<RepositoryLink>,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryLink {
+    pub using_cache: bool,
+    pub root: String,
+    pub issue: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryPublishScope {
+    pub environment_id: Option<String>,
+    pub name: String,
+    pub shared_keys: BTreeSet<String>,
+    pub secret_keys: BTreeSet<String>,
+    pub path: String,
+    pub private_environment: bool,
+    pub enabled_keys: BTreeSet<String>,
+    pub disabled_keys: BTreeSet<String>,
+    pub credential_keys: BTreeSet<String>,
+    pub confirmed_credentials: bool,
+    pub revision: String,
+}
+
+#[derive(Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RepositoryOpen {
+    Open,
+    Create,
+    Link {
+        source: String,
+        preview: Vec<RepositoryPublishScope>,
+    },
+    Copy {
+        source: String,
+        preview: Vec<RepositoryPublishScope>,
+    },
 }
 
 /// A collection with what it holds, for the settings page. Kept apart from
@@ -58,6 +98,7 @@ pub struct MethodCount {
 #[derive(Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct EnvironmentVariableCount {
+    pub private: bool,
     pub id: String,
     pub name: String,
     pub variable_count: u32,
@@ -75,6 +116,9 @@ pub struct FolderSize {
 #[derive(Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportedCollection {
+    /// Source IDs mapped to their new checkout or local equivalents.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub environment_id_map: BTreeMap<String, String>,
     pub collection_id: String,
     pub collections: Vec<CollectionSummary>,
     pub tree: Vec<CollectionNode>,
@@ -84,6 +128,11 @@ pub struct ImportedCollection {
 #[serde(rename_all = "camelCase")]
 pub struct EnvironmentSummary {
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub private_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared_file: Option<String>,
+
     /// The collection that owns this environment.
     pub collection_id: String,
     pub name: String,
@@ -226,17 +275,17 @@ stored_enum! {
 #[serde(rename_all = "camelCase")]
 pub struct AuthConfig {
     pub auth_type: AuthType,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub add_to: Option<ApiKeyLocation>,
 }
 
@@ -245,6 +294,8 @@ pub struct AuthConfig {
 pub struct RequestDetail {
     pub id: String,
     pub collection_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_revision: Option<String>,
     pub name: String,
     pub method: String,
     pub url: String,
@@ -262,7 +313,7 @@ pub struct RequestDetail {
 /// Which set of variables a command reads or writes. The ids it holds are the
 /// only way to name a collection or environment, so a scope without its id
 /// cannot be expressed.
-#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "scope", rename_all = "lowercase")]
 pub enum VariableTarget {
     Global,
@@ -296,6 +347,36 @@ pub struct VariableEntry {
     pub value: String,
     pub enabled: bool,
     pub sensitive: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<VariableOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presentation: Option<VariablePresentation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_secret: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum VariableOrigin {
+    Shared,
+    Local,
+    MissingSecret,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VariablePresentation {
+    pub fixed_key: bool,
+    pub edit_shared: bool,
+    pub removal: VariableRemoval,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum VariableRemoval {
+    None,
+    Local,
+    UseShared,
 }
 
 /// What one editor changed in one target: keys to set and keys to remove.
@@ -306,12 +387,38 @@ pub struct VariableEntry {
 pub struct VariableChange {
     pub target: VariableTarget,
     pub upserts: Vec<VariableEntry>,
+    /// Previously displayed rows for field-level updates to existing local values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<Vec<VariableEntry>>,
     pub deletes: Vec<String>,
+}
+
+#[derive(Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SharedVariableChange {
+    Value { previous: String, value: String },
+    RequiredSecret,
+    MakeShared { preview: SharePreview },
+    MakePrivate { previous: String },
+}
+
+#[derive(PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SharePreview {
+    pub enabled: bool,
+    pub previous: Option<String>,
+    pub destination: String,
+    pub key: String,
+    pub value: String,
+    pub required: bool,
+    pub sensitive: bool,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedRequestPreview {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub variable_targets: BTreeMap<String, VariableTarget>,
     /// From the request's folders and collection in the database, so it
     /// follows moves without reloading the request.
     pub inherited_auth: Option<AuthConfig>,
@@ -340,6 +447,7 @@ pub struct CreateEnvironmentInput {
 #[derive(Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateEnvironmentInput {
+    pub name: Option<String>,
     pub environment_id: String,
 }
 
@@ -364,6 +472,14 @@ pub struct CreateRequestInput {
 pub struct CreateRequestResult {
     pub request_id: String,
     pub node_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateFolderResult {
+    pub node_id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Deserialize, specta::Type)]
@@ -533,4 +649,36 @@ mod tests {
             r#"["text","file"]"#
         );
     }
+}
+
+#[derive(Deserialize, specta::Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PrivateEnvironmentAction {
+    Create {
+        collection_id: String,
+        name: String,
+    },
+    Copy {
+        environment_id: String,
+        name: String,
+    },
+    Share {
+        environment_id: String,
+        name: String,
+        values: BTreeMap<String, String>,
+    },
+    Move {
+        environment_id: String,
+    },
+    Rename {
+        environment_id: String,
+        name: String,
+    },
+    Delete {
+        environment_id: String,
+    },
 }

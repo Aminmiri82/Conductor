@@ -8,14 +8,10 @@ import type {
 // Editors send only the keys they changed (see `apply_variable_changes`), so
 // saving never rewrites a value that someone else changed in the meantime.
 
-export type RequestVariableRow = {
-  key: string;
-  value: string;
+export type RequestVariableRow = VariableEntry & {
   scope: VariableScope;
   // The scope the variable is stored in now; null if it is not defined yet.
   originalScope: VariableScope | null;
-  enabled: boolean;
-  sensitive: boolean;
 };
 
 export type RemovedVariable = { scope: VariableScope; key: string };
@@ -59,8 +55,7 @@ export function diffVariables(
         (counts.get(row.key) ?? 0) > 1 ||
         !old ||
         old.value !== row.value ||
-        old.enabled !== row.enabled ||
-        old.sensitive !== row.sensitive
+        old.enabled !== row.enabled
       );
     }),
     deletes: loaded.map((row) => row.key).filter((key) => !counts.has(key)),
@@ -78,6 +73,7 @@ export function requestVariableRows(
   keys: readonly string[],
   stored: ScopedVariables,
   hasEnvironment: boolean,
+  pending?: ReadonlyMap<string, RequestVariableRow>,
 ): RequestVariableRow[] {
   const byKey = (variables: VariableEntry[]) =>
     new Map(variables.map((variable) => [variable.key, variable]));
@@ -86,6 +82,8 @@ export function requestVariableRows(
   const global = byKey(stored.global);
 
   return keys.map((key) => {
+    const edited = pending?.get(key);
+    if (edited) return edited;
     const variable =
       environment.get(key) ?? collection.get(key) ?? global.get(key);
     const scope = environment.has(key)
@@ -98,6 +96,7 @@ export function requestVariableRows(
             ? "environment"
             : "collection";
     return {
+      ...variable,
       key,
       value: variable?.value ?? "",
       scope,
@@ -106,6 +105,13 @@ export function requestVariableRows(
       sensitive: variable?.sensitive ?? false,
     };
   });
+}
+
+function variableEntry({ scope, originalScope, ...entry }: RequestVariableRow) {
+  // A move changes the available actions. Let Rust describe the destination.
+  if (scope === originalScope) return entry;
+  const { key, value, enabled, sensitive } = entry;
+  return { key, value, enabled, sensitive };
 }
 
 /**
@@ -140,12 +146,7 @@ export function requestVariableChanges({
     if (originalScope !== null && originalScope !== row.scope) {
       scopeChange(originalScope).deletes.push(row.key);
     }
-    scopeChange(row.scope).upserts.push({
-      key: row.key,
-      value: row.value,
-      enabled: row.enabled,
-      sensitive: row.sensitive,
-    });
+    scopeChange(row.scope).upserts.push(variableEntry(row));
   }
 
   return [...byScope].flatMap(([scope, change]) => {
@@ -173,15 +174,22 @@ export function applyRequestVariableChanges(
   for (const row of edited) {
     if (row.originalScope !== null) drop(row.originalScope, row.key);
     drop(row.scope, row.key);
-    next[row.scope] = [
-      ...next[row.scope],
-      {
-        key: row.key,
-        value: row.value,
-        enabled: row.enabled,
-        sensitive: row.sensitive,
-      },
-    ];
+    next[row.scope] = [...next[row.scope], variableEntry(row)];
   }
   return next;
+}
+
+export function reviewedEnvironmentValues(
+  selected: ReadonlyMap<string, VariableEntry>,
+  rows: VariableEntry[],
+) {
+  const current = new Map(rows.map((row) => [row.key, row]));
+  for (const [key, reviewed] of selected) {
+    const row = current.get(key);
+    if (row?.value !== reviewed.value || row.enabled !== reviewed.enabled)
+      return;
+  }
+  return Object.fromEntries(
+    [...selected].map(([key, row]) => [key, row.value]),
+  );
 }

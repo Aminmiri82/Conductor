@@ -8,11 +8,13 @@ const utf8 = new TextDecoder();
 // `pnpm bindings` rather than calling `invoke` directly.
 export const api = {
   listCollections: commands.listCollections,
+  unlinkRepository: commands.unlinkRepository,
+  privateEnvironment: commands.privateEnvironment,
   listEnvironments: commands.listEnvironments,
   createEnvironment: (collectionId: string, name: string) =>
     commands.createEnvironment({ collectionId, name }),
-  duplicateEnvironment: (environmentId: string) =>
-    commands.duplicateEnvironment({ environmentId }),
+  duplicateEnvironment: (environmentId: string, name: string | null = null) =>
+    commands.duplicateEnvironment({ environmentId, name }),
   renameEnvironment: (environmentId: string, name: string) =>
     commands.renameEnvironment({ environmentId, name }),
   deleteEnvironment: commands.deleteEnvironment,
@@ -31,22 +33,18 @@ export const api = {
   pickAndImportPostmanCollection: commands.pickAndImportPostmanCollection,
   exportPostmanCollection: commands.exportPostmanCollection,
   createCollection: commands.createCollection,
+  inspectRepository: commands.inspectRepository,
+  openRepository: commands.openRepository,
+  previewRepositoryPublish: commands.previewRepositoryPublish,
+  relinkRepository: commands.relinkRepository,
+  refreshRepositories: commands.refreshRepositories,
+  saveRepositoryRequestAsNew: commands.saveRepositoryRequestAsNew,
   deleteCollection: commands.deleteCollection,
   renameCollection: commands.renameCollection,
   getCollectionProfile: commands.getCollectionProfile,
   getRequest: commands.getRequest,
-  createRequest: (
-    collectionId: string,
-    parentId: string | null,
-    position: number,
-    name: string,
-  ) => commands.createRequest({ collectionId, parentId, position, name }),
-  createFolder: (
-    collectionId: string,
-    parentId: string | null,
-    position: number,
-    name: string,
-  ) => commands.createFolder({ collectionId, parentId, position, name }),
+  createRequest: commands.createRequest,
+  createFolder: commands.createFolder,
   duplicateRequest: (requestId: string) =>
     commands.duplicateRequest({ requestId }),
   deleteNode: commands.deleteNode,
@@ -72,6 +70,9 @@ export const api = {
   ) => commands.requestAsCurl(request, environmentId, includeValues),
   sendRequest: (request: RequestDetail, environmentId: string | null) =>
     commands.sendRequest({ request, environmentId }),
+  previewVariableShare: commands.previewVariableShare,
+  getSharedVariable: commands.getSharedVariable,
+  saveSharedVariable: commands.saveSharedVariable,
   listVariables: commands.listVariables,
   applyVariableChanges: commands.applyVariableChanges,
 };

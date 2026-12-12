@@ -1,4 +1,4 @@
-import { confirm } from "@tauri-apps/plugin-dialog";
+import { confirm, open } from "@tauri-apps/plugin-dialog";
 import {
   lazy,
   Suspense,
@@ -9,7 +9,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { Import, Plus } from "lucide-react";
+import { openSettings } from "@/features/shell/openSettings";
+import { collectionLabel } from "./storageLocation";
+import { GitBranch, Import, Plus, RefreshCw } from "lucide-react";
+import { api } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -50,12 +53,24 @@ const NewCollectionDialog = lazy(() =>
   })),
 );
 
+const RepositoryCreateDialog = lazy(() => import("./RepositoryCreateDialog"));
+
 export function CollectionSidebar() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const collections = useWorkspaceStore((state) => state.collections);
   const tree = useWorkspaceStore((state) => state.tree);
   const activeCollectionId = useWorkspaceStore(
     (state) => state.activeCollectionId,
+  );
+  const activeCollection = collections.find(
+    (collection) => collection.id === activeCollectionId,
+  );
+  const repository = activeCollection?.repository;
+  const openRepository = useWorkspaceStore((state) => state.openRepository);
+  const relinkRepository = useWorkspaceStore((state) => state.relinkRepository);
+  const refreshing = useWorkspaceStore((state) => state.refreshingRepositories);
+  const refreshRepositories = useWorkspaceStore(
+    (state) => state.refreshRepositories,
   );
   const activeRequestId = useWorkspaceStore((state) => state.activeRequestId);
   const selectCollection = useWorkspaceStore((state) => state.selectCollection);
@@ -89,6 +104,8 @@ export function CollectionSidebar() {
   const renameOnMenuClose = useRef(false);
   const [newCollectionOpen, setNewCollectionOpen] = useState(false);
   const [newCollectionOpened, setNewCollectionOpened] = useState(false);
+  const [repositoryToCreate, setRepositoryToCreate] = useState<string>();
+  const pickingRepository = useRef(false);
   // First and last row touching the viewport. The scroll position itself lives
   // in refs; state only changes when a row enters or leaves, not on every
   // scroll event.
@@ -234,6 +251,33 @@ export function CollectionSidebar() {
     }
   }
 
+  async function pickRepository(relinkCollectionId?: string) {
+    if (pickingRepository.current) return;
+    pickingRepository.current = true;
+    clearError();
+    try {
+      const root = await open({
+        directory: true,
+        multiple: false,
+        title: relinkCollectionId
+          ? "Relink repository folder"
+          : "Open from repository",
+      });
+      if (!root) return;
+      if (relinkCollectionId) {
+        await relinkRepository(relinkCollectionId, root);
+      } else if (await api.inspectRepository(root)) {
+        await openRepository(root, { kind: "open" });
+      } else {
+        setRepositoryToCreate(root);
+      }
+    } catch (error) {
+      setError(error);
+    } finally {
+      pickingRepository.current = false;
+    }
+  }
+
   const performDrop = useCallback(async () => {
     const { source, target: dropTarget } = dragRef.current;
     endDrag();
@@ -282,13 +326,25 @@ export function CollectionSidebar() {
             value={activeCollectionId}
             onValueChange={(value) => void selectCollection(value)}
           >
-            <SelectTrigger className="h-8 min-w-0 flex-1 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs">
+            <SelectTrigger
+              aria-label="Active collection"
+              title={activeCollection?.name}
+              className="h-8 min-w-0 flex-1 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs"
+            >
               <SelectValue placeholder="No collection" />
             </SelectTrigger>
             <SelectContent>
               {collections.map((collection) => (
                 <SelectItem key={collection.id} value={collection.id}>
-                  {collection.name}
+                  {collection.repository ? (
+                    <GitBranch
+                      className="size-3.5 text-[var(--app-dim)]"
+                      aria-label="Repository collection"
+                    />
+                  ) : null}
+                  <span className="truncate">
+                    {collectionLabel(collection, collections)}
+                  </span>
                 </SelectItem>
               ))}
             </SelectContent>
@@ -299,14 +355,15 @@ export function CollectionSidebar() {
                 variant="ghost"
                 size="icon"
                 className="size-8 shrink-0 text-[var(--app-dim)]"
-                title="Add"
+                title="Collection actions"
+                aria-label="Collection actions"
               >
                 <Plus className="size-4" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
-              className="w-40"
+              className="w-52"
               onCloseAutoFocus={(event) => {
                 if (!renameOnMenuClose.current) return;
                 renameOnMenuClose.current = false;
@@ -332,9 +389,100 @@ export function CollectionSidebar() {
               <DropdownMenuItem onSelect={openNewCollection}>
                 New collection
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void pickRepository()}>
+                Open from repository…
+              </DropdownMenuItem>
+              {activeCollectionId && (
+                <DropdownMenuItem
+                  onSelect={() => openSettings({ tab: "collections" })}
+                >
+                  {repository ? "Manage storage…" : "Link to repository…"}
+                </DropdownMenuItem>
+              )}
+              {repository && activeCollectionId ? (
+                <>
+                  <DropdownMenuItem onSelect={() => void refreshRepositories()}>
+                    Refresh repository
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => void pickRepository(activeCollectionId)}
+                  >
+                    Locate repository…
+                  </DropdownMenuItem>
+                </>
+              ) : null}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+        {repository ? (
+          <div className="space-y-1">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                className="min-w-0 flex-1 truncate text-left text-xs text-[var(--app-dim)] hover:text-[var(--app-text)]"
+                title={repository.root}
+                onClick={() => openSettings({ tab: "collections" })}
+                aria-label={`Manage storage at ${repository.root}`}
+              >
+                <span className="block truncate">{repository.root}</span>
+                <span
+                  role="status"
+                  className={repository.issue ? "text-amber-300" : undefined}
+                >
+                  {refreshing
+                    ? "Refreshing…"
+                    : repository.usingCache
+                      ? "Using last loaded version"
+                      : repository.issue
+                        ? "Needs attention"
+                        : "Up to date"}
+                </span>
+              </button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7 shrink-0"
+                disabled={refreshing}
+                title="Refresh repository"
+                aria-label="Refresh repository"
+                onClick={() => void refreshRepositories()}
+              >
+                <RefreshCw className="size-3.5" />
+              </Button>
+            </div>
+            {repository.issue ? (
+              <details className="text-xs text-amber-200">
+                <summary
+                  className="cursor-pointer truncate"
+                  title={repository.issue}
+                >
+                  {repository.issue.split("\n", 1)[0]}
+                </summary>
+                <p className="app-scroll max-h-28 overflow-auto py-1 wrap-break-word whitespace-pre-line">
+                  {repository.issue}
+                </p>
+                {repository.usingCache && activeCollectionId ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void pickRepository(activeCollectionId)}
+                  >
+                    Locate repository…
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={refreshing}
+                    onClick={() => void refreshRepositories()}
+                  >
+                    Retry after fixing files
+                  </Button>
+                )}
+              </details>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div
@@ -410,8 +558,7 @@ export function CollectionSidebar() {
           </div>
         ) : (
           <div className="px-2 py-8 text-center text-xs text-[var(--app-dim)]">
-            Create a collection, or import one from Postman.
-            <div className="mt-3 flex justify-center gap-2">
+            <div className="mt-3 flex flex-wrap justify-center gap-2">
               <Button
                 variant="outline"
                 size="sm"
@@ -428,11 +575,28 @@ export function CollectionSidebar() {
               >
                 Import
               </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => void pickRepository()}
+              >
+                <GitBranch className="size-3.5" />
+                Open from repository…
+              </Button>
             </div>
           </div>
         )}
       </div>
       <Suspense>
+        {repositoryToCreate ? (
+          <Suspense>
+            <RepositoryCreateDialog
+              root={repositoryToCreate}
+              onClose={() => setRepositoryToCreate(undefined)}
+            />
+          </Suspense>
+        ) : null}
         {newCollectionOpened ? (
           <NewCollectionDialog
             open={newCollectionOpen}

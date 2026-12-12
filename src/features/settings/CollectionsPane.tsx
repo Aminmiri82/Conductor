@@ -1,12 +1,27 @@
+import { collectionLabel } from "@/features/collections/storageLocation";
+import { openSettings } from "@/features/shell/openSettings";
+import { open } from "@tauri-apps/plugin-dialog";
+import type { RepositoryPublishScope } from "@/bindings";
+import RepositoryCreateDialog from "@/features/collections/RepositoryCreateDialog";
+import { mayDiscardDrafts } from "@/features/workspace/discardDrafts";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
+  ChevronRight,
   Download,
   Library,
   Plus,
   Trash2,
   Upload,
 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -21,8 +36,14 @@ import type {
   CollectionStats,
   CollectionSummary,
   MethodCount,
+  VariableTarget,
 } from "@/features/types";
-import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
+import {
+  remapEnvironment,
+  showCollection,
+  waitForRepositoryRefresh,
+  useWorkspaceStore,
+} from "@/features/workspace/workspaceStore";
 import { api } from "@/lib/tauri";
 import {
   drawerAction,
@@ -123,15 +144,16 @@ export function CollectionsPane() {
   ) {
     setFileStatus(null);
     try {
-      const fileName = await api.exportPostmanCollection(
+      const result = await api.exportPostmanCollection(
         collection.id,
         includeEnvironments,
       );
-      if (!fileName) return;
+      if (!result) return;
+      const [fileName, exported] = result;
       setFileStatus({
         failed: false,
         text: includeEnvironments
-          ? `Exported ${fileName} and its environments`
+          ? `Exported ${fileName} and ${plural(exported, "environment file")}`
           : `Exported ${fileName}`,
       });
     } catch (error) {
@@ -171,6 +193,12 @@ export function CollectionsPane() {
       event.preventDefault();
     }
     function onKeyDown(event: KeyboardEvent) {
+      if (
+        document.querySelector(
+          '[role="dialog"][data-state="open"]:not([data-settings])',
+        )
+      )
+        return;
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey) return;
       // In a text field (the rename) these keep their editing meaning, such
       // as Ctrl+E for line end and ⌘⌫ for delete to line start.
@@ -213,7 +241,7 @@ export function CollectionsPane() {
         title="Collections"
         sub={
           collections.length
-            ? `${plural(collections.length, "collection")}. Deleting one removes everything in it.`
+            ? `${plural(collections.length, "collection")}.`
             : undefined
         }
       />
@@ -233,7 +261,8 @@ export function CollectionsPane() {
         <div
           className={cn(
             "grid gap-4",
-            collections.length > 1 && "grid-cols-[184px_minmax(0,1fr)]",
+            collections.length > 1 &&
+              "grid-cols-1 min-[52rem]:grid-cols-[184px_minmax(0,1fr)]",
           )}
         >
           {collections.length > 1 ? (
@@ -241,7 +270,7 @@ export function CollectionsPane() {
               title="All"
               items={collections.map((collection) => ({
                 id: collection.id,
-                name: collection.name,
+                name: collectionLabel(collection, collections),
                 markTitle:
                   collection.id === activeCollectionId
                     ? "Open in the sidebar"
@@ -268,6 +297,7 @@ export function CollectionsPane() {
           ) : null}
           <CollectionDetail
             key={selected.id}
+            onLinked={select}
             collection={selected}
             stats={stats.get(selected.id)}
             renaming={renaming}
@@ -329,6 +359,7 @@ export function CollectionsPane() {
 }
 
 function CollectionDetail({
+  onLinked,
   collection,
   stats,
   renaming,
@@ -342,6 +373,7 @@ function CollectionDetail({
   onCreate,
   onImport,
 }: {
+  onLinked: (id: string) => void;
   collection: CollectionSummary;
   stats: CollectionStats | undefined;
   renaming: boolean;
@@ -371,20 +403,73 @@ function CollectionDetail({
     return () => {
       current = false;
     };
-  }, [collection.id, setError]);
+  }, [collection.id, collection.repository, setError]);
 
   const requestCount =
     profile?.methods.reduce((sum, entry) => sum + entry.count, 0) ?? 0;
-  const environmentCount = profile?.environments.length;
+  const environmentCount = profile?.environments.filter(
+    (env) => !env.private,
+  ).length;
+  const refreshing = useWorkspaceStore((state) => state.refreshingRepositories);
+  const repository = collection.repository;
+  const [setup, setSetup] = useState<{
+    root: string;
+    preview: RepositoryPublishScope[];
+  }>();
+  const [working, setWorking] = useState(false);
+  const [unlinkRoot, setUnlinkRoot] = useState<string>();
+  const [linkMessage, setLinkMessage] = useState<string>();
+  async function changeLink(deleteFromRoot: string | null = null) {
+    setLinkMessage(undefined);
+    setWorking(true);
+    try {
+      if (!repository) {
+        const root = await open({
+          directory: true,
+          multiple: false,
+          title: "Link collection to repository",
+        });
+        if (!root) return;
+        if (await api.inspectRepository(root))
+          throw new Error(
+            "This folder already contains a collection. Open it from the sidebar or choose another folder.",
+          );
+        setSetup({
+          root,
+          preview: await api.previewRepositoryPublish(collection.id),
+        });
+        return;
+      }
+      const get = useWorkspaceStore.getState;
+      const active = get().activeCollectionId === collection.id;
+      const approved = active ? await mayDiscardDrafts(get) : () => true;
+      if (!approved) return;
+      await waitForRepositoryRefresh();
+      const [result, warning] = await api.unlinkRepository(
+        collection.id,
+        deleteFromRoot,
+      );
+      remapEnvironment(result, collection.id);
+      setUnlinkRoot(undefined);
+      if (warning) setLinkMessage(warning);
+      if (active) await showCollection(result, approved);
+      else useWorkspaceStore.setState({ collections: result.collections });
+      await get().loadEnvironments();
+    } catch (error) {
+      setLinkMessage(String(error));
+    } finally {
+      setWorking(false);
+    }
+  }
 
-  const variableCount = profile
-    ? profile.collectionVariableCount +
-      profile.environments.reduce((sum, e) => sum + e.variableCount, 0)
-    : undefined;
+  const collectionTarget = {
+    scope: "collection",
+    collectionId: collection.id,
+  } as const;
 
   return (
-    <div className="min-w-0">
-      <div className="mb-3 -ml-2 flex min-h-8 items-center gap-2.5">
+    <div className="@container min-w-0">
+      <div className="mb-3 -ml-2 flex min-h-8 flex-wrap items-center gap-2.5">
         <EditableTitle
           name={collection.name}
           label="Collection name"
@@ -444,7 +529,11 @@ function CollectionDetail({
                   <Download />
                   <ExportOption
                     title="Collection"
-                    detail=".postman_collection.json"
+                    detail={
+                      repository
+                        ? "Public values only"
+                        : "Includes stored variables"
+                    }
                   />
                   <DropdownMenuShortcut>⌘E</DropdownMenuShortcut>
                 </DropdownMenuItem>
@@ -459,8 +548,10 @@ function CollectionDetail({
                       environmentCount === undefined
                         ? "Loading…"
                         : environmentCount
-                          ? `also ${plural(environmentCount, "environment file")}, secrets included`
-                          : "No environments to export"
+                          ? `${plural(environmentCount, "environment file")} · ${repository ? "Public values only" : "Includes private values"}`
+                          : repository
+                            ? "No public environments"
+                            : "No environments to export"
                     }
                   />
                 </DropdownMenuItem>
@@ -472,35 +563,151 @@ function CollectionDetail({
           <Button
             variant="ghost"
             className="h-7 shrink-0 gap-1.5 border border-[var(--app-line)] px-2 text-xs text-[var(--app-dim)] hover:bg-destructive/10 hover:text-destructive"
-            title="Delete collection (⌘⌫)"
+            title={
+              repository
+                ? "Remove from this device (⌘⌫)"
+                : "Delete collection (⌘⌫)"
+            }
             onClick={onAskDelete}
             aria-expanded={confirmingDelete}
           >
             <Trash2 className="size-3.5" />
-            Delete
+            {repository ? "Remove from this device" : "Delete"}
           </Button>
         )}
       </div>
+
+      <section
+        aria-label="Storage"
+        className="mb-4 border-y border-[var(--app-line)] py-3 text-xs"
+      >
+        <h3 className="font-medium">
+          {repository ? "Storage · Repository" : "Storage"}
+        </h3>
+        <p className="mt-1 select-text wrap-anywhere text-[var(--app-dim)]">
+          {repository
+            ? repository.root + "/.conductor"
+            : "Requests and variables are stored in Conductor."}
+        </p>
+        {repository?.issue && (
+          <p
+            role="status"
+            className="mt-2 max-h-24 overflow-auto text-amber-300 whitespace-pre-line wrap-anywhere"
+          >
+            {repository.issue}
+          </p>
+        )}
+        <div className="mt-2 flex flex-wrap gap-2">
+          {repository && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={working || refreshing}
+                onClick={() =>
+                  void useWorkspaceStore.getState().refreshRepositories()
+                }
+              >
+                {refreshing ? "Refreshing…" : "Refresh"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={working || refreshing}
+                onClick={async () => {
+                  setWorking(true);
+                  setLinkMessage(undefined);
+                  try {
+                    const root = await open({
+                      directory: true,
+                      multiple: false,
+                      title: "Locate repository folder",
+                    });
+                    if (root)
+                      await useWorkspaceStore
+                        .getState()
+                        .relinkRepository(collection.id, root);
+                  } catch (error) {
+                    setLinkMessage(String(error));
+                  } finally {
+                    setWorking(false);
+                  }
+                }}
+              >
+                Locate folder…
+              </Button>
+            </>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={working || refreshing}
+            onClick={() => {
+              if (repository) {
+                setLinkMessage(undefined);
+                setUnlinkRoot(repository.root);
+              } else void changeLink();
+            }}
+          >
+            {repository ? "Unlink from repository…" : "Link to repository…"}
+          </Button>
+        </div>
+      </section>
+      {unlinkRoot ? (
+        <UnlinkDialog
+          name={collection.name}
+          root={unlinkRoot}
+          working={working}
+          error={linkMessage}
+          onClose={() => {
+            setUnlinkRoot(undefined);
+            setLinkMessage(undefined);
+          }}
+          onUnlink={(remove) => void changeLink(remove ? unlinkRoot : null)}
+        />
+      ) : linkMessage ? (
+        <p role="alert" className="mb-3 text-xs text-destructive wrap-anywhere">
+          {linkMessage}
+        </p>
+      ) : null}
+      {setup && (
+        <RepositoryCreateDialog
+          root={setup.root}
+          initial={{ id: collection.id, preview: setup.preview }}
+          onClose={(id) => {
+            setSetup(undefined);
+            if (id) onLinked(id);
+          }}
+        />
+      )}
 
       {confirmingDelete ? (
         <div
           className="mb-3 border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-xs"
           style={{ borderRadius: "var(--app-radius-lg)" }}
           role="alertdialog"
-          aria-label={`Delete ${collection.name}`}
+          aria-label={
+            repository ? "Remove from this device" : `Delete ${collection.name}`
+          }
         >
           <div className="text-sm">
-            Delete{" "}
+            {repository ? "Remove" : "Delete"}{" "}
             <span className="font-semibold text-destructive">
               {collection.name}
             </span>
-            ?
+            {repository ? " from this device?" : "?"}
           </div>
           <div className="mt-0.5 text-[var(--app-dim)]">
-            {stats
-              ? `${plural(stats.requestCount, "request")}, ${plural(stats.folderCount, "folder")}, ${plural(stats.environmentCount, "environment")} and their variables go with it. `
-              : "Its requests, folders, environments and variables go with it. "}
-            This cannot be undone.
+            {repository ? (
+              "The repository files, including private variable files, stay in the repository folder. Unsaved request drafts are discarded."
+            ) : (
+              <>
+                {stats
+                  ? `${plural(stats.requestCount, "request")}, ${plural(stats.folderCount, "folder")}, ${plural(stats.environmentCount, "environment")} and their variables go with it. `
+                  : "Its requests, folders, environments and variables go with it. "}
+                This cannot be undone.
+              </>
+            )}
           </div>
           <div className="mt-2.5 flex justify-end gap-2">
             <Button
@@ -516,17 +723,29 @@ function CollectionDetail({
               autoFocus
               onClick={onDelete}
             >
-              Delete collection
+              {repository ? "Remove from this device" : "Delete collection"}
             </Button>
           </div>
         </div>
       ) : null}
 
-      <div className="mb-3 grid grid-cols-[repeat(auto-fit,minmax(128px,1fr))] gap-2">
+      <div className="mb-3 grid grid-cols-2 gap-2 @[34rem]:grid-cols-4">
         <Tile value={stats?.requestCount} label="Requests" />
         <Tile value={stats?.folderCount} label="Folders" />
         <Tile value={stats?.environmentCount} label="Environments" />
-        <Tile value={variableCount} label="Variables" />
+        <button
+          aria-label={`Edit collection variables for ${collection.name}`}
+          className="relative text-left hover:text-[var(--app-accent)]"
+          onClick={() =>
+            openSettings({ tab: "variables", target: collectionTarget })
+          }
+        >
+          <Tile
+            value={profile?.collectionVariableCount}
+            label="Collection vars"
+          />
+          <ChevronRight className="absolute top-1/2 right-2 size-3.5 -translate-y-1/2" />
+        </button>
       </div>
 
       {profile ? (
@@ -539,17 +758,21 @@ function CollectionDetail({
           {profile.environments.length || profile.collectionVariableCount ? (
             <Section title="Environments" aside="variables">
               {profile.environments.map((environment) => (
-                <Row key={environment.id}>
-                  <span className="min-w-0 flex-1 truncate">
-                    {environment.name}
-                  </span>
-                  <Mono>{environment.variableCount}</Mono>
-                </Row>
+                <VariableLink
+                  key={environment.id}
+                  name={environment.name}
+                  count={environment.variableCount}
+                  target={{
+                    scope: "environment",
+                    environmentId: environment.id,
+                  }}
+                />
               ))}
-              <Row className="text-[var(--app-dim)]">
-                <span className="flex-1">Collection-level</span>
-                <Mono>{profile.collectionVariableCount}</Mono>
-              </Row>
+              <VariableLink
+                name="Collection-level"
+                count={profile.collectionVariableCount}
+                target={collectionTarget}
+              />
             </Section>
           ) : null}
           <Section title="Details">
@@ -605,7 +828,7 @@ function ExportOption({ title, detail }: { title: string; detail: string }) {
   return (
     <span className="min-w-0">
       <span className="block text-xs">{title}</span>
-      <span className="block truncate text-[11px] text-[var(--app-dim)]">
+      <span className="block whitespace-normal text-[11px] text-[var(--app-dim)]">
         {detail}
       </span>
     </span>
@@ -656,25 +879,27 @@ function Section({
   );
 }
 
-function Row({
-  className,
-  children,
+function VariableLink({
+  name,
+  count,
+  target,
 }: {
-  className?: string;
-  children: ReactNode;
+  name: string;
+  count: number;
+  target: VariableTarget;
 }) {
   return (
-    <div className={cn("flex h-6 items-center gap-2 text-xs", className)}>
-      {children}
-    </div>
-  );
-}
-
-function Mono({ children }: { children: ReactNode }) {
-  return (
-    <span className="app-mono text-[11px] text-[var(--app-dim)]">
-      {children}
-    </span>
+    <button
+      className="flex h-7 w-full items-center gap-2 text-left text-xs hover:text-[var(--app-accent)]"
+      title={`Edit ${name} variables`}
+      onClick={() => openSettings({ tab: "variables", target })}
+    >
+      <span className="min-w-0 flex-1 truncate">{name}</span>
+      <span className="app-mono text-[11px] text-[var(--app-dim)]">
+        {count}
+      </span>
+      <ChevronRight className="size-3.5 text-[var(--app-dim)]" />
+    </button>
   );
 }
 
@@ -743,4 +968,97 @@ function formatDate(iso: string): string | null {
 
 function plural(count: number, noun: string) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function UnlinkDialog({
+  name,
+  root,
+  working,
+  error,
+  onClose,
+  onUnlink,
+}: {
+  name: string;
+  root: string;
+  working: boolean;
+  error?: string;
+  onClose: () => void;
+  onUnlink: (remove: boolean) => void;
+}) {
+  const [remove, setRemove] = useState(false);
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !working) onClose();
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-md"
+      >
+        <DialogHeader>
+          <DialogTitle>Unlink “{name}”?</DialogTitle>
+          <DialogDescription>
+            Conductor will keep the last loaded requests and values on this
+            device. Refresh first to include recent file edits. Local exports
+            can include private values.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2 rounded-md border p-3 text-xs">
+          <label className="flex cursor-pointer items-center gap-2 font-medium">
+            <input
+              type="checkbox"
+              className="accent-[var(--app-accent)]"
+              checked={remove}
+              disabled={working}
+              onChange={(event) => setRemove(event.target.checked)}
+            />
+            Also delete the .conductor folder
+          </label>
+          <code className="block select-text text-muted-foreground">
+            {root}/.conductor
+          </code>
+          {remove ? (
+            <p className="text-destructive">
+              Permanently deletes everything in this folder, including ignored
+              files and private values. Committing the deletion removes shared
+              files for teammates.
+            </p>
+          ) : (
+            <p className="text-muted-foreground">
+              All repository files will stay in place.
+            </p>
+          )}
+        </div>
+        {error && (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        )}
+        <DialogFooter>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={working}
+            onClick={onClose}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant={remove ? "destructive" : "default"}
+            size="sm"
+            disabled={working}
+            onClick={() => onUnlink(remove)}
+          >
+            {working
+              ? "Unlinking…"
+              : remove
+                ? "Unlink and delete folder"
+                : "Unlink"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }

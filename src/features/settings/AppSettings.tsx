@@ -4,11 +4,12 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
-import type { SettingsTab } from "@/features/types";
+import type { SettingsTab, VariableTarget } from "@/features/types";
 import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
 import { AboutPane } from "./AboutPane";
 import { AppearancePane } from "./AppearancePane";
 import { CollectionsPane } from "./CollectionsPane";
+import { navigateOptions } from "./SettingsParts";
 import { ShortcutsPane } from "./ShortcutsPane";
 import { VariablesPane } from "./VariablesPane";
 
@@ -22,6 +23,7 @@ const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
 
 export function AppSettings({
   open,
+  initialTarget,
   onOpenChange,
   tab,
   onTabChange,
@@ -29,6 +31,7 @@ export function AppSettings({
   consumeUpdateCheck,
 }: {
   open: boolean;
+  initialTarget?: VariableTarget;
   onOpenChange: (open: boolean) => void;
   tab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
@@ -38,7 +41,7 @@ export function AppSettings({
   const activeCollectionId = useWorkspaceStore(
     (state) => state.activeCollectionId,
   );
-  const contentRef = useRef<HTMLDivElement>(null);
+  const selectedTab = useRef<HTMLButtonElement>(null);
   // Opened from a menu or shortcut, not a Radix trigger, so Radix has nothing
   // to return focus to; put it back where the user was.
   const returnFocusTo = useRef<HTMLElement | null>(null);
@@ -46,7 +49,7 @@ export function AppSettings({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        ref={contentRef}
+        data-settings=""
         showCloseButton={false}
         aria-describedby={undefined}
         overlayClassName="bg-black/45 supports-backdrop-filter:backdrop-blur-sm"
@@ -60,14 +63,13 @@ export function AppSettings({
             event.preventDefault();
           }
         }}
-        // Land focus on the dialog itself rather than ringing the close button.
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           returnFocusTo.current =
             document.activeElement instanceof HTMLElement
               ? document.activeElement
               : null;
-          contentRef.current?.focus();
+          selectedTab.current?.focus();
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -99,34 +101,44 @@ export function AppSettings({
             variant="ghost"
             size="icon"
             className="size-7 text-[var(--app-dim)] hover:text-[var(--app-text)]"
+            aria-label="Close settings"
             onClick={() => onOpenChange(false)}
           >
             <X className="size-3.5" />
           </Button>
         </div>
         <div className="flex min-h-0 flex-1">
-          <nav className="w-[clamp(136px,16vw,208px)] shrink-0 border-r border-[var(--app-line)] bg-[var(--app-panel)] p-2">
+          <nav
+            onKeyDown={navigateOptions}
+            className="w-[clamp(136px,16vw,208px)] shrink-0 border-r border-[var(--app-line)] bg-[var(--app-panel)] p-2"
+          >
             {SETTINGS_TABS.map((item) => (
               <button
                 key={item.id}
+                ref={tab === item.id ? selectedTab : undefined}
                 className={cn(
                   "mb-1 flex h-8 w-full items-center px-2.5 text-left text-xs font-medium text-[var(--app-dim)] hover:bg-[var(--app-panel-2)] hover:text-[var(--app-text)]",
                   tab === item.id &&
                     "border border-[color-mix(in_oklab,var(--app-accent)_28%,transparent)] bg-[color-mix(in_oklab,var(--app-accent)_14%,transparent)] text-[var(--app-text)]",
                 )}
                 style={{ borderRadius: "var(--app-radius)" }}
+                tabIndex={tab === item.id ? 0 : -1}
+                aria-current={tab === item.id ? "page" : undefined}
                 onClick={() => onTabChange(item.id)}
               >
                 {item.label}
               </button>
             ))}
           </nav>
-          <ScrollArea className="min-w-0 flex-1">
-            <div className="p-6">
+          <ScrollArea key={tab} className="min-w-0 flex-1">
+            <div className="p-3 md:p-4 lg:p-6">
               {tab === "appearance" ? <AppearancePane /> : null}
               {tab === "collections" ? <CollectionsPane /> : null}
               {tab === "variables" ? (
-                <VariablesPane activeCollectionId={activeCollectionId} />
+                <VariablesPane
+                  initialTarget={initialTarget}
+                  activeCollectionId={activeCollectionId}
+                />
               ) : null}
               {tab === "shortcuts" ? <ShortcutsPane /> : null}
               {tab === "about" ? (

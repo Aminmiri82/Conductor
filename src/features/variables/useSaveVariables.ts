@@ -2,37 +2,30 @@ import { useCallback, useState } from "react";
 import { api } from "@/lib/tauri";
 import type { VariableChange } from "@/features/types";
 import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
+import type { SaveStatus } from "./SaveState";
 
-/**
- * The one save path for both variable editors: all changes go to Rust in one
- * transaction, a failure is shown in the app's error banner, and `saving`
- * always resets. Resolves to whether the save succeeded.
- */
+// The backend reports when a linked save changes the effective rows,
+// for example when removing an override reveals the public default.
 export function useSaveVariables() {
-  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<SaveStatus>("idle");
+  const [error, setError] = useState<string>();
 
-  const save = useCallback(
-    async (
-      changes: VariableChange[],
-      // Work that must succeed before the variables are written.
-      prepare?: () => Promise<void>,
-    ) => {
-      const store = useWorkspaceStore.getState();
-      setSaving(true);
-      try {
-        await prepare?.();
-        if (changes.length) await api.applyVariableChanges(changes);
-      } catch (error) {
-        store.setError(error);
-        return false;
-      } finally {
-        setSaving(false);
-      }
+  const save = useCallback(async (changes: VariableChange[]) => {
+    const store = useWorkspaceStore.getState();
+    setStatus("saving");
+    setError(undefined);
+    try {
+      const needsReload = await api.applyVariableChanges(changes);
       await store.resolveActiveRequest();
-      return true;
-    },
-    [],
-  );
+      setStatus("saved");
+      return { needsReload };
+    } catch (error) {
+      setError(String(error));
+      store.setError(error);
+      setStatus("failed");
+      return false;
+    }
+  }, []);
 
-  return { saving, save };
+  return { status, setStatus, save, error };
 }

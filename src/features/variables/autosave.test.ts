@@ -6,7 +6,11 @@ import {
   it,
   vi,
 } from "vite-plus/test";
-import { createAutosaver } from "./autosave";
+import {
+  createAutosaver,
+  flushVariableEdits,
+  registerVariableAutosave,
+} from "./autosave";
 
 describe("createAutosaver", () => {
   beforeEach(() => {
@@ -98,4 +102,21 @@ describe("createAutosaver", () => {
 
     expect(saves).toBe(0);
   });
+});
+
+it("blocks dependent actions until every pending variable edit is saved", async () => {
+  let valid = false;
+  const editor = createAutosaver(async () => valid, {
+    delayMs: 400,
+    maxWaitMs: 2000,
+  });
+  const unregister = registerVariableAutosave(editor.flush);
+  try {
+    editor.schedule();
+    expect(await flushVariableEdits()).toBe(false);
+    valid = true;
+    expect(await flushVariableEdits()).toBe(true);
+  } finally {
+    unregister();
+  }
 });

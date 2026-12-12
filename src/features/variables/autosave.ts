@@ -9,12 +9,12 @@
  * skipped or merged run loses nothing.
  */
 export function createAutosaver(
-  run: () => Promise<void>,
+  run: () => Promise<boolean | void>,
   { delayMs, maxWaitMs }: { delayMs: number; maxWaitMs: number },
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pendingSince: number | undefined;
-  let running: Promise<void> | undefined;
+  let running: Promise<boolean> | undefined;
   let runAgain = false;
 
   function cancel() {
@@ -23,7 +23,7 @@ export function createAutosaver(
     pendingSince = undefined;
   }
 
-  function flush(): Promise<void> {
+  function flush(): Promise<boolean> {
     cancel();
     if (running) {
       runAgain = true;
@@ -31,10 +31,12 @@ export function createAutosaver(
     }
     running = (async () => {
       try {
+        let result;
         do {
           runAgain = false;
-          await run();
+          result = await run();
         } while (runAgain);
+        return result !== false;
       } finally {
         running = undefined;
       }
@@ -59,10 +61,10 @@ export const VARIABLE_AUTOSAVE = { delayMs: 400, maxWaitMs: 2000 };
 // Sending, saving and copying a request read variables from the database.
 // The variable editors register their `flush` here so those can first wait
 // for an edit that is still inside its typing pause.
-const flushers = new Set<() => Promise<void>>();
+const flushers = new Set<() => Promise<boolean>>();
 
 /** Returns the function that takes `flush` out again. */
-export function registerVariableAutosave(flush: () => Promise<void>) {
+export function registerVariableAutosave(flush: () => Promise<boolean>) {
   flushers.add(flush);
   return () => {
     flushers.delete(flush);
@@ -71,5 +73,22 @@ export function registerVariableAutosave(flush: () => Promise<void>) {
 
 /** Saves variable edits that are still waiting. Never rejects. */
 export async function flushVariableEdits() {
-  await Promise.all([...flushers].map((flush) => flush()));
+  const results = await Promise.all([...flushers].map((flush) => flush()));
+  return results.every(Boolean);
+}
+
+// Keep a closing editor registered until its last write finishes. A Send
+// immediately after switching tabs must still wait for it.
+export function trackVariableAutosave(
+  editor: ReturnType<typeof createAutosaver>,
+) {
+  const unregister = registerVariableAutosave(() => editor.flush());
+  return () => {
+    void editor.flush().finally(unregister);
+  };
+}
+
+export async function requireVariableSave(flush: () => Promise<boolean>) {
+  if (!(await flush()))
+    throw new Error("Save or correct the pending variable edits first.");
 }

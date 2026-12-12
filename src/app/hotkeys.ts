@@ -8,6 +8,16 @@ import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
 export function useAppHotkeys() {
   useEffect(() => {
     function performAction(action: AppMenuAction) {
+      const dialogs = document.querySelectorAll(
+        '[role="dialog"][data-state="open"], [role="alertdialog"]',
+      );
+      if (
+        dialogs.length &&
+        (dialogs.length > 1 ||
+          !dialogs[0].hasAttribute("data-settings") ||
+          !["new-request", "new-folder", "duplicate-request"].includes(action))
+      )
+        return;
       const {
         activeRequestId,
         closeRequestTab,

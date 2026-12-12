@@ -9,7 +9,8 @@ import {
 import { CollectionSidebar } from "@/features/collections/CollectionSidebar";
 import { RequestWorkspace } from "@/features/requests/RequestWorkspace";
 import { AppTopBar } from "@/features/shell/AppTopBar";
-import type { SettingsTab } from "@/features/types";
+import type { SettingsTab, VariableTarget } from "@/features/types";
+import type { SettingsDestination } from "./openSettings";
 import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
 
 // Neither is on the first screen. Each loads the first time it opens and then
@@ -26,6 +27,7 @@ const OpenRequestDialog = lazy(() =>
 );
 
 export function AppShell() {
+  const [initialTarget, setInitialTarget] = useState<VariableTarget>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [openRequestOpen, setOpenRequestOpen] = useState(false);
@@ -43,8 +45,17 @@ export function AppShell() {
   useEffect(() => {
     // Settings opens on Appearance; the last tab is not restored. ⌘, while
     // it is open leaves the tab alone.
-    function openSettings() {
-      if (!settingsOpen) setSettingsTab("appearance");
+    function openSettings(event: Event) {
+      if (!settingsOpen || event instanceof CustomEvent) {
+        const destination =
+          event instanceof CustomEvent
+            ? (event.detail as SettingsDestination)
+            : undefined;
+        setSettingsTab(destination?.tab ?? "appearance");
+        setInitialTarget(
+          destination?.tab === "variables" ? destination.target : undefined,
+        );
+      }
       setSettingsOpen(true);
     }
     function openRequest() {
@@ -121,9 +132,17 @@ export function AppShell() {
         {settingsOpened ? (
           <AppSettings
             open={settingsOpen}
-            onOpenChange={setSettingsOpen}
+            onOpenChange={(open) => {
+              setSettingsOpen(open);
+              if (!open)
+                window.dispatchEvent(new Event("conductor:variables-closed"));
+            }}
+            initialTarget={initialTarget}
             tab={settingsTab}
-            onTabChange={setSettingsTab}
+            onTabChange={(tab) => {
+              setInitialTarget(undefined);
+              setSettingsTab(tab);
+            }}
             updateCheckRequested={updateCheckRequested}
             consumeUpdateCheck={consumeUpdateCheck}
           />

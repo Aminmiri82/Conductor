@@ -1,11 +1,21 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  memo,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { VariableActions, type PublicEdit } from "./VariableActions";
 import {
   CellInput,
   CheckboxCell,
   HeaderRow,
-  RemoveButton,
   Row,
 } from "@/components/EditableTable";
+import { openSettings } from "@/features/shell/openSettings";
+import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
@@ -16,29 +26,71 @@ import {
 } from "@/components/ui/select";
 import { api } from "@/lib/tauri";
 import { pickOption } from "@/lib/options";
-import {
-  createAutosaver,
-  registerVariableAutosave,
-  VARIABLE_AUTOSAVE,
-} from "@/features/variables/autosave";
-import { SaveState, type SaveStatus } from "@/features/variables/SaveState";
 import { variableNames } from "@/features/variables/variableTokens";
 import { useSaveVariables } from "@/features/variables/useSaveVariables";
+import { VariableOrigin } from "@/features/variables/VariableOrigin";
 import {
   applyRequestVariableChanges,
   requestVariableChanges,
   requestVariableRows,
+  type ScopedVariables,
   type RemovedVariable,
   type RequestVariableRow,
-  type ScopedVariables,
 } from "@/features/variables/variableChanges";
-import type { KeyValue, VariableScope, VariableTarget } from "@/features/types";
-import { useDraftValue } from "@/features/workspace/draftStore";
-import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
+import { MaskButton } from "./MaskButton";
+import { useVariableMasks } from "./variableMasks";
+import { SaveState } from "./SaveState";
 import {
-  activeEnvironmentIdFor,
-  useWorkspaceUiStore,
-} from "@/features/workspace/workspaceUiStore";
+  createAutosaver,
+  flushVariableEdits,
+  trackVariableAutosave,
+  VARIABLE_AUTOSAVE,
+} from "./autosave";
+import type {
+  EnvironmentSummary,
+  KeyValue,
+  VariableScope,
+  VariableTarget,
+} from "@/features/types";
+import { useDraftStore, useDraftValue } from "@/features/workspace/draftStore";
+import {
+  useActiveEnvironment,
+  useWorkspaceStore,
+} from "@/features/workspace/workspaceStore";
+
+const SharedVariableDialog = lazy(() =>
+  import("./SharedVariableDialog").then(({ SharedVariableDialog }) => ({
+    default: SharedVariableDialog,
+  })),
+);
+
+type FocusRequest = { focusKey?: string; onFocused?: () => void };
+export default function VariablesSection({
+  requestId,
+  focusKey,
+  onFocused,
+}: { requestId: string } & FocusRequest) {
+  const collectionId = useDraftValue(
+    requestId,
+    (request) => request.collectionId,
+  );
+  const linked = useDraftValue(requestId, (request) =>
+    Boolean(request.repositoryRevision),
+  );
+  const variableNames = useRequestVariableNames(requestId);
+  const activeEnvironment = useActiveEnvironment(collectionId);
+  return collectionId !== undefined ? (
+    <VariableEditor
+      key={JSON.stringify([requestId, activeEnvironment?.id])}
+      focusKey={focusKey}
+      onFocused={onFocused}
+      activeEnvironment={activeEnvironment}
+      collectionId={collectionId}
+      variableNames={variableNames}
+      linked={Boolean(linked)}
+    />
+  ) : null;
+}
 
 const scopeOptions = [
   ["environment", "Environment"],
@@ -47,37 +99,17 @@ const scopeOptions = [
 ] as const satisfies readonly (readonly [VariableScope, string])[];
 
 const columns =
-  "grid-cols-[32px_minmax(130px,.8fr)_112px_minmax(170px,1.2fr)_80px_44px]";
+  "grid-cols-[24px_minmax(80px,.8fr)_106px_minmax(178px,1.5fr)_36px_80px]";
 
-/**
- * What the table knows: the variables as stored, and the edits and removals
- * that are not saved yet. Replaced on every change. A ref holds the latest
- * one, so a save reads what was just typed, not what was last rendered.
- */
 type Session = {
   stored: ScopedVariables;
-  // By variable name.
-  edits: ReadonlyMap<string, Partial<RequestVariableRow>>;
+  edits: ReadonlyMap<string, RequestVariableRow>;
   removed: readonly RemovedVariable[];
 };
 
-// The rows for `keys`: what is stored, less the removals, with the unsaved
-// edits on top.
-function sessionRows(
-  keys: readonly string[],
-  { stored, edits, removed }: Session,
-  hasEnvironment: boolean,
-) {
-  return requestVariableRows(
-    keys,
-    applyRequestVariableChanges(stored, [], removed),
-    hasEnvironment,
-  ).map((row) => ({ ...row, ...edits.get(row.key) }));
-}
-
 async function loadScopedVariables(
   collectionId: string,
-  environmentId: string | null,
+  environmentId: string | null | undefined,
 ): Promise<ScopedVariables> {
   const [global, collection, environment] = await Promise.all([
     api.listVariables({ scope: "global" }),
@@ -86,169 +118,176 @@ async function loadScopedVariables(
       ? api.listVariables({ scope: "environment", environmentId })
       : Promise.resolve([]),
   ]);
-  return { global, collection, environment };
+  return {
+    global,
+    collection,
+    environment,
+  };
 }
-
-type VariableEditorProps = {
-  requestId: string;
-  collectionId: string;
-  variableNames: string[];
-};
 
 // Memoized so typing in the URL re-renders this table only when the set of
 // referenced names actually changes.
-export const VariableEditor = memo(function VariableEditor(
-  props: VariableEditorProps,
-) {
-  const environmentId = useWorkspaceUiStore((state) =>
-    activeEnvironmentIdFor(state.workspaceUi, props.collectionId),
-  );
-  // Keyed so one table loads from and saves to one collection and
-  // environment. Switching environment saves the pending edits to the one
-  // they were made in, then starts a new table.
-  return (
-    <VariableTable
-      key={`${props.collectionId}\n${environmentId ?? ""}`}
-      environmentId={environmentId}
-      {...props}
-    />
-  );
-});
-
-function VariableTable({
-  requestId,
+const VariableEditor = memo(function VariableEditor({
   collectionId,
-  environmentId,
   variableNames,
-}: VariableEditorProps & { environmentId: string | null }) {
-  // Null until the stored variables have loaded.
-  const [shown, setShown] = useState<Session | null>(null);
-  const session = useRef<Session | null>(null);
-  const [status, setStatus] = useState<SaveStatus>("idle");
-  const { save: saveVariables } = useSaveVariables();
-  const environmentName = useWorkspaceStore(
-    (state) =>
-      state.environments.find((environment) => environment.id === environmentId)
-        ?.name,
+  linked,
+  activeEnvironment,
+  focusKey,
+  onFocused,
+}: FocusRequest & {
+  activeEnvironment?: EnvironmentSummary;
+  collectionId: string;
+  variableNames: string[];
+  linked: boolean;
+}) {
+  const { status, setStatus, save: saveVariables } = useSaveVariables();
+  const { isMasked, setMasked } = useVariableMasks();
+  const [sharedEdit, setSharedEdit] = useState<PublicEdit>();
+  const collectionVersion = useWorkspaceStore((state) =>
+    state.repositoryCollectionVersions.get(collectionId),
   );
-  const hasPathParams = useDraftValue(
-    requestId,
-    (request) => request.pathParams.length > 0,
-  );
-  const hasEnvironment = environmentId !== null;
+  const environmentId = activeEnvironment?.id;
+  const [shown, setShown] = useState<Session>();
+  const [loadError, setLoadError] = useState<string>();
+  const session = useRef<Session | undefined>(undefined);
 
   function commit(next: Session) {
     session.current = next;
     setShown(next);
   }
 
-  async function persist() {
-    const submitted = session.current;
-    if (!submitted) return;
-    if (!submitted.edits.size && !submitted.removed.length) return;
-    const edited = sessionRows(
-      [...submitted.edits.keys()],
-      submitted,
-      hasEnvironment,
-    );
-    const targetFor = (scope: VariableScope): VariableTarget | null => {
-      if (scope === "global") return { scope };
-      if (scope === "collection") return { scope, collectionId };
-      return environmentId ? { scope, environmentId } : null;
-    };
-
-    setStatus("saving");
-    const saved = await saveVariables(
-      requestVariableChanges({
-        edited,
-        removed: submitted.removed,
-        targetFor,
-      }),
-    );
-    if (!saved) {
-      setStatus("failed");
-      return;
-    }
-    // What changed while the save ran stays pending.
-    const latest = session.current ?? submitted;
-    commit({
-      stored: applyRequestVariableChanges(
-        latest.stored,
-        edited,
-        submitted.removed,
-      ),
-      edits: new Map(
-        [...latest.edits].filter(
-          ([key, edit]) => submitted.edits.get(key) !== edit,
-        ),
-      ),
-      removed: latest.removed.filter(
-        (variable) => !submitted.removed.includes(variable),
-      ),
-    });
-    setStatus("saved");
+  function targetFor(scope: VariableScope): VariableTarget | null {
+    if (scope === "global") return { scope };
+    if (scope === "collection") return { scope, collectionId };
+    return environmentId ? { scope, environmentId } : null;
   }
 
-  // Typing saves after a short pause; see `createAutosaver`. It keeps the
-  // first render's `persist`, which stays right because `persist` reads only
-  // the ref, state setters, and this table's collection and environment,
-  // which never change (see the key above).
+  // This table is keyed by request and environment. Save the original row
+  // even when a refresh changes scope precedence or the request drops a key.
+  async function persist() {
+    const submitted = session.current;
+    if (!submitted || (!submitted.edits.size && !submitted.removed.length))
+      return true;
+    const edited = [...submitted.edits.values()];
+    const changes = requestVariableChanges({
+      edited,
+      removed: submitted.removed,
+      targetFor,
+    });
+    if (linked) {
+      for (const change of changes) {
+        const scope = change.target.scope;
+        if (scope === "global") continue;
+        const keys = new Set(
+          edited
+            .filter((row) => row.originalScope === scope && row.scope === scope)
+            .map((row) => row.key),
+        );
+        change.baseline = submitted.stored[scope].filter((row) =>
+          keys.has(row.key),
+        );
+      }
+    }
+    const result = await saveVariables(changes);
+    if (!result) return false;
+    let stored = applyRequestVariableChanges(
+      submitted.stored,
+      edited,
+      submitted.removed,
+    );
+    if (result.needsReload) {
+      try {
+        stored = await loadScopedVariables(collectionId, environmentId);
+      } catch (error) {
+        useWorkspaceStore.getState().setError(error);
+      }
+    }
+    const latest = session.current ?? submitted;
+    const edits = new Map(latest.edits);
+    for (const [key, row] of submitted.edits) {
+      const next = edits.get(key);
+      if (next === row) edits.delete(key);
+      else if (next) edits.set(key, { ...next, originalScope: row.scope });
+    }
+    commit({
+      stored,
+      edits,
+      removed: latest.removed.filter((row) => !submitted.removed.includes(row)),
+    });
+    return true;
+  }
+
   const [autosaver] = useState(() =>
     createAutosaver(persist, VARIABLE_AUTOSAVE),
   );
+  useEffect(() => trackVariableAutosave(autosaver), [autosaver]);
 
   useEffect(() => {
     let mounted = true;
-    loadScopedVariables(collectionId, environmentId).then(
-      (stored) => {
-        if (!mounted) return;
-        const loaded: Session = { stored, edits: new Map(), removed: [] };
-        session.current = loaded;
-        setShown(loaded);
-      },
-      (error) => {
-        if (mounted) useWorkspaceStore.getState().setError(error);
-      },
-    );
+    async function reload() {
+      if (!(await flushVariableEdits()) || !mounted) {
+        if (mounted)
+          setLoadError("Save or correct pending variable edits first.");
+        return;
+      }
+      const before = session.current;
+      const stored = await loadScopedVariables(collectionId, environmentId);
+      if (mounted && session.current === before) {
+        commit({ stored, edits: new Map(), removed: [] });
+      }
+    }
+    function load() {
+      void reload().catch((error) => {
+        if (mounted) {
+          setLoadError(String(error));
+          useWorkspaceStore.getState().setError(error);
+        }
+      });
+    }
+    load();
+    window.addEventListener("conductor:variables-closed", load);
     return () => {
       mounted = false;
+      window.removeEventListener("conductor:variables-closed", load);
     };
-  }, [collectionId, environmentId]);
-
-  useEffect(() => {
-    const unregister = registerVariableAutosave(() => autosaver.flush());
-    // Leaving the table (another tab, request or environment) saves what is
-    // still waiting. It stays registered until that save lands, so a send
-    // right after still waits for it.
-    return () => {
-      void autosaver.flush().finally(unregister);
-    };
-  }, [autosaver]);
+  }, [collectionId, collectionVersion, environmentId]);
 
   const rows = useMemo(
-    () => (shown ? sessionRows(variableNames, shown, hasEnvironment) : []),
-    [shown, variableNames, hasEnvironment],
+    () =>
+      shown
+        ? requestVariableRows(
+            variableNames,
+            applyRequestVariableChanges(shown.stored, [], shown.removed),
+            Boolean(environmentId),
+            shown.edits,
+          )
+        : [],
+    [shown, variableNames, environmentId],
   );
 
-  function edit(
-    key: string,
+  const focusInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!focusKey || !focusInput.current) return;
+    focusInput.current.focus();
+    onFocused?.();
+  }, [focusKey, onFocused, rows]);
+
+  function updateRow(
+    row: RequestVariableRow,
     patch: Partial<RequestVariableRow>,
-    when: "typing" | "now",
+    immediate = true,
   ) {
     const current = session.current;
     if (!current) return;
-    commit({
-      ...current,
-      edits: new Map(current.edits).set(key, {
-        ...current.edits.get(key),
-        ...patch,
-      }),
-    });
-    if (when === "now") void autosaver.flush();
+    const edits = new Map(current.edits);
+    edits.set(row.key, { ...row, ...patch });
+    commit({ ...current, edits });
+    setStatus("idle");
+    if (immediate) void autosaver.flush();
     else autosaver.schedule();
   }
 
-  function remove(row: RequestVariableRow) {
+  function removeRow(row: RequestVariableRow) {
     const current = session.current;
     if (!current) return;
     const edits = new Map(current.edits);
@@ -256,149 +295,199 @@ function VariableTable({
     commit({
       ...current,
       edits,
-      removed: [
-        ...current.removed,
-        { scope: row.originalScope ?? row.scope, key: row.key },
-      ],
+      removed: [...current.removed, { scope: row.scope, key: row.key }],
     });
     void autosaver.flush();
   }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex min-h-12 items-center justify-between gap-3 border-b border-[var(--app-line)] px-4 py-2">
-        <div className="min-w-0 text-xs text-[var(--app-dim)]">
-          Every variable and path parameter this request uses. Variables save as
-          you type; manage the full list in Settings.
-          {environmentName ? ` Active environment: ${environmentName}.` : ""}
+      <div className="flex shrink-0 items-center gap-2 border-b border-[var(--app-line)] px-4 py-1.5 text-xs">
+        <div className="flex min-w-0 flex-1 items-center gap-1 text-[var(--app-dim)]">
+          <span className="truncate" title={activeEnvironment?.name}>
+            {activeEnvironment?.name ?? "No environment"}
+          </span>
+          <span className="shrink-0">
+            · {linked ? "Edits save privately" : "Autosave on"}
+          </span>
         </div>
-        <div className="shrink-0">
-          <SaveState status={status} onRetry={() => void autosaver.flush()} />
-        </div>
+        <SaveState status={status} onRetry={() => void autosaver.flush()} />
+        <Button
+          variant="ghost"
+          className="h-7 px-2 text-xs"
+          onClick={async (event) => {
+            event.currentTarget.focus();
+            if (!(await autosaver.flush())) return;
+            openSettings({
+              tab: "variables",
+              target: environmentId
+                ? { scope: "environment", environmentId }
+                : { scope: "collection", collectionId },
+            });
+          }}
+        >
+          Manage variables
+        </Button>
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <div className="p-4">
-          <div className="overflow-hidden border border-[var(--app-line)] bg-[var(--app-panel)]">
+          <div className="overflow-x-auto border border-[var(--app-line)] bg-[var(--app-panel)]">
             <HeaderRow columns={columns} className="h-9">
-              <div />
+              <div>
+                <span className="sr-only">Enabled</span>
+              </div>
               <div>Key</div>
               <div>Scope</div>
               <div>Value</div>
-              <div>Secret</div>
+              <div>Mask</div>
               <div />
             </HeaderRow>
-            <PathParamRows requestId={requestId} />
-            {rows.map((row) => (
-              <Row key={row.key} columns={columns}>
-                <CheckboxCell
-                  checked={row.enabled}
-                  onChange={(enabled) => edit(row.key, { enabled }, "now")}
-                />
-                <div className="app-mono truncate px-2 text-xs text-[var(--app-text)]">
-                  {row.key}
-                </div>
-                <Select
-                  value={row.scope}
-                  onValueChange={(value) => {
-                    const scope = pickOption(scopeOptions, value);
-                    if (scope) edit(row.key, { scope }, "now");
-                  }}
-                >
-                  <SelectTrigger className="h-8 rounded-none border-0 bg-transparent px-2 text-xs shadow-none focus:ring-0">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {scopeOptions
-                      .filter(([id]) => id !== "environment" || hasEnvironment)
-                      .map(([id, label]) => (
-                        <SelectItem key={id} value={id}>
-                          {label}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
-                <CellInput
-                  value={row.value}
-                  type={row.sensitive ? "password" : "text"}
-                  onChange={(event) =>
-                    edit(row.key, { value: event.target.value }, "typing")
-                  }
-                  onBlur={() => void autosaver.flush()}
-                />
-                <CheckboxCell
-                  checked={row.sensitive}
-                  onChange={(sensitive) => edit(row.key, { sensitive }, "now")}
-                />
-                {/* A name with no variable behind it has nothing to remove. */}
-                {row.originalScope !== null || shown?.edits.has(row.key) ? (
-                  <RemoveButton
-                    className="hover:text-destructive"
-                    onClick={() => remove(row)}
-                    title="Remove variable"
-                  />
-                ) : (
-                  <div />
-                )}
-              </Row>
-            ))}
-            {shown && !rows.length && !hasPathParams ? (
+            {!shown ? (
+              <p role="status" className="p-3 text-xs">
+                {loadError ?? "Loading variables…"}
+              </p>
+            ) : rows.length ? (
+              rows.map((row) => {
+                const target = targetFor(row.scope);
+                if (!target) return null;
+                const masked = isMasked(target, row.key, row.sensitive);
+                return (
+                  <Row
+                    key={row.key}
+                    columns={columns}
+                    className="focus-within:bg-[var(--app-panel-2)]"
+                  >
+                    {row.origin === "missingSecret" && !row.value ? (
+                      <div />
+                    ) : (
+                      <CheckboxCell
+                        label={`Enable ${row.key}`}
+                        checked={row.enabled}
+                        onChange={(enabled) => updateRow(row, { enabled })}
+                      />
+                    )}
+                    <div className="min-w-0 px-2">
+                      <div
+                        title={row.key}
+                        className="app-mono truncate text-xs text-[var(--app-text)]"
+                      >
+                        {row.key}
+                      </div>
+                      <VariableOrigin origin={row.origin} />
+                    </div>
+                    <Select
+                      value={row.scope}
+                      disabled={
+                        row.presentation?.fixedKey || status === "saving"
+                      }
+                      onValueChange={(value) => {
+                        const scope = pickOption(scopeOptions, value);
+                        if (scope) updateRow(row, { scope });
+                      }}
+                    >
+                      <SelectTrigger
+                        aria-label={`Scope for ${row.key}`}
+                        className="h-8 w-full min-w-0 gap-0.5 rounded-none border-0 bg-transparent px-1 text-xs shadow-none focus:ring-0"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {scopeOptions
+                          .filter(
+                            ([id]) => id !== "environment" || environmentId,
+                          )
+                          .map(([id, label]) => (
+                            <SelectItem key={id} value={id}>
+                              {label}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                    <CellInput
+                      className="px-1.5 md:text-xs"
+                      value={row.value}
+                      aria-label={`Value for ${row.key}`}
+                      type={masked ? "password" : "text"}
+                      ref={row.key === focusKey ? focusInput : undefined}
+                      data-variable-value={row.key}
+                      onBlur={() => void autosaver.flush()}
+                      placeholder={
+                        row.origin === "missingSecret"
+                          ? "Enter required secret"
+                          : undefined
+                      }
+                      onChange={(event) =>
+                        updateRow(
+                          row,
+                          {
+                            value: event.target.value,
+                            enabled:
+                              row.origin === "missingSecret" || row.enabled,
+                          },
+                          false,
+                        )
+                      }
+                    />
+                    <MaskButton
+                      name={row.key}
+                      masked={masked}
+                      onChange={(masked) => setMasked(target, row.key, masked)}
+                    />
+                    <div className="flex items-center justify-end gap-0.5 pr-1">
+                      <VariableActions
+                        variable={row}
+                        target={target}
+                        privateEnvironment={
+                          row.scope === "environment" &&
+                          Boolean(activeEnvironment?.privateFile)
+                        }
+                        onEdit={setSharedEdit}
+                        onRemove={
+                          row.originalScope || shown?.edits.has(row.key)
+                            ? () => removeRow(row)
+                            : undefined
+                        }
+                        disabled={status === "saving"}
+                      />
+                    </div>
+                  </Row>
+                );
+              })
+            ) : (
               <div className="px-3 py-8 text-center text-xs text-[var(--app-dim)]">
-                No {"{{variables}}"} or :path parameters in this request.
+                No {"{{variables}}"} found in this request.
               </div>
-            ) : null}
+            )}
           </div>
         </div>
       </ScrollArea>
+      {sharedEdit ? (
+        <Suspense>
+          <SharedVariableDialog
+            edit={sharedEdit}
+            prepare={autosaver.flush}
+            onClose={() => setSharedEdit(undefined)}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
-}
-
-// Path parameters belong to the request, not to a variable scope: these rows
-// edit the draft, like the Params tab, and are saved with the request.
-function PathParamRows({ requestId }: { requestId: string }) {
-  const pathParams = useDraftValue(requestId, (request) => request.pathParams);
-  const updateRequest = useWorkspaceStore((state) => state.updateRequest);
-  if (!pathParams) return null;
-
-  function update(index: number, patch: Partial<KeyValue>) {
-    updateRequest({
-      pathParams: pathParams?.map((param, i) =>
-        i === index ? { ...param, ...patch } : param,
-      ),
-    });
-  }
-
-  return pathParams.map((param, index) => (
-    <Row key={param.key} columns={columns}>
-      <CheckboxCell
-        checked={param.enabled ?? true}
-        onChange={(enabled) => update(index, { enabled })}
-      />
-      <div className="app-mono truncate px-2 text-xs text-[var(--app-text)]">
-        :{param.key}
-      </div>
-      <div className="px-2 text-xs text-[var(--app-dim)]">Path</div>
-      <CellInput
-        value={param.value}
-        placeholder="Value"
-        onChange={(event) => update(index, { value: event.target.value })}
-      />
-      <div />
-      <div />
-    </Row>
-  ));
-}
+});
 
 // The variable names a request references, sorted. Each part is scanned only
 // when it changes, so a URL keystroke never rescans a large raw body, and the
 // same array comes back while the set of names is unchanged.
-export function useRequestVariableNames(requestId: string): string[] {
+function useRequestVariableNames(requestId: string): string[] {
   const name = useDraftValue(requestId, (request) => request.name);
   const url = useDraftValue(requestId, (request) => request.url);
   const headers = useDraftValue(requestId, (request) => request.headers);
   const query = useDraftValue(requestId, (request) => request.query);
   const pathParams = useDraftValue(requestId, (request) => request.pathParams);
-  const auth = useDraftValue(requestId, (request) => request.auth);
+  const ownAuth = useDraftValue(requestId, (request) => request.auth);
+  const inheritedAuth = useDraftStore(
+    (state) => state.previews.get(requestId)?.inheritedAuth,
+  );
+  const auth = ownAuth ?? inheritedAuth;
   const body = useDraftValue(requestId, (request) => request.body);
   const preRequestScript = useDraftValue(
     requestId,

@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useRef } from "react";
+import { Fragment, type KeyboardEvent, type ReactNode, useRef } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -45,6 +45,36 @@ export function SettingRow({
   );
 }
 
+export function navigateOptions(event: KeyboardEvent<HTMLElement>) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const vertical = event.currentTarget.tagName === "NAV";
+  const current = event.target;
+  if (!(current instanceof HTMLButtonElement)) return;
+  const { firstElementChild, lastElementChild } = event.currentTarget;
+  let next;
+  switch (event.key) {
+    case "Home":
+      next = firstElementChild;
+      break;
+    case "End":
+      next = lastElementChild;
+      break;
+    case vertical ? "ArrowUp" : "ArrowLeft":
+      next = current.previousElementSibling ?? lastElementChild;
+      break;
+    case vertical ? "ArrowDown" : "ArrowRight":
+      next = current.nextElementSibling ?? firstElementChild;
+      break;
+    default:
+      return;
+  }
+  if (next instanceof HTMLButtonElement) {
+    event.preventDefault();
+    next.focus();
+    next.click();
+  }
+}
+
 export function Segmented<T extends string>({
   value,
   options,
@@ -56,6 +86,7 @@ export function Segmented<T extends string>({
 }) {
   return (
     <div
+      onKeyDown={navigateOptions}
       className="flex shrink-0 border bg-[var(--app-panel-2)] p-0.5 text-xs"
       style={{
         borderColor: "var(--app-line)",
@@ -71,6 +102,8 @@ export function Segmented<T extends string>({
               "bg-[var(--app-accent)] text-[var(--app-accent-fg)]",
           )}
           style={{ borderRadius: "var(--app-radius)" }}
+          tabIndex={value === id ? 0 : -1}
+          aria-pressed={value === id}
           onClick={() => onChange(id)}
         >
           {label}
@@ -93,6 +126,7 @@ type ListDrawerItem = {
   name: string;
   // A dot before the name, e.g. the collection open in the sidebar.
   markTitle?: string;
+  badge?: ReactNode;
   aside?: ReactNode;
 };
 
@@ -153,7 +187,10 @@ export function ListDrawer({
               className={drawerAction}
               title={createTitle}
               aria-label={createTitle}
-              onClick={onCreate}
+              onClick={(event) => {
+                event.currentTarget.focus();
+                onCreate();
+              }}
             >
               <Plus className="size-3.5" />
             </Button>
@@ -211,11 +248,13 @@ export function ListDrawer({
               rowClass,
               "hover:bg-[var(--app-panel-2)] hover:text-[var(--app-text)]",
             )}
+            title={item.name}
             aria-current={selected ? "true" : undefined}
             onClick={() => onSelect(item.id)}
           >
             {mark}
             <span className="min-w-0 flex-1 truncate">{item.name}</span>
+            {item.badge}
             {item.aside !== undefined ? (
               <span className="app-mono text-[11px] opacity-70">
                 {item.aside}
@@ -305,7 +344,12 @@ export function EditableTitle({
       />
     );
   }
-  if (!onStartEdit) return <div className={titleClass}>{name}</div>;
+  if (!onStartEdit)
+    return (
+      <div className={titleClass} title={name}>
+        {name}
+      </div>
+    );
   return (
     <button
       className={cn(
@@ -313,7 +357,7 @@ export function EditableTitle({
         "cursor-text hover:border-[var(--app-line)] hover:bg-[var(--app-panel-2)]",
       )}
       style={{ borderRadius: "var(--app-radius)" }}
-      title="Click to rename"
+      title={`${name} · Click to rename`}
       onClick={onStartEdit}
     >
       {name}
