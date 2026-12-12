@@ -96,7 +96,7 @@ export function AppSettings({
         className="flex h-[min(672px,92vh)] w-[min(1008px,96vw)] max-w-none min-w-0 flex-col gap-0 overflow-hidden border border-[var(--app-line)] bg-[var(--app-bg)] p-0 text-sm ring-0 sm:max-w-none"
         style={{ borderRadius: "var(--app-radius-lg)" }}
       >
-        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-[var(--app-line)] bg-[var(--app-panel)] pr-2 pl-4">
+        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-[var(--app-line)] bg-[var(--app-panel)] pr-2 pl-4">
           <DialogTitle className="font-[family-name:inherit] text-sm font-semibold">
             Settings
           </DialogTitle>
@@ -126,7 +126,7 @@ export function AppSettings({
                 className={cn(
                   "mb-1 flex h-8 w-full items-center gap-2 px-2 text-left text-sm font-medium",
                   tab === item.id
-                    ? "bg-accent text-foreground [&_svg]:text-primary"
+                    ? "bg-foreground/8 text-foreground shadow-[inset_2px_0_var(--app-accent)] [&_svg]:text-primary"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
                 style={{ borderRadius: "var(--app-radius)" }}

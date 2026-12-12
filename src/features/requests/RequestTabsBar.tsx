@@ -13,7 +13,7 @@ export function RequestTabsBar() {
   }
 
   return (
-    <div className="app-scroll flex h-11 min-w-0 shrink-0 overflow-x-auto border-b bg-card">
+    <div className="app-scroll flex h-9 min-w-0 shrink-0 overflow-x-auto border-b bg-card">
       {tabs.map((tab) => {
         const active = tab.requestId === activeRequestId;
         return (
@@ -22,21 +22,20 @@ export function RequestTabsBar() {
             className={cn(
               "group relative flex min-w-36 max-w-60 items-center border-r text-muted-foreground",
               active
-                ? "bg-background text-foreground shadow-[inset_0_2px_var(--app-accent)]"
+                ? "bg-background text-foreground shadow-[inset_0_1px_var(--app-accent)]"
                 : "hover:bg-secondary hover:text-foreground",
             )}
           >
             <button
               type="button"
-              className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 pr-9 text-left text-sm focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-              style={{ textTransform: "var(--app-tab-transform)" }}
+              className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-3 pr-9 text-left text-xs focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-ring"
               aria-current={active || undefined}
               title={tab.name}
               onClick={() => void selectRequest(tab.requestId)}
             >
               <span
                 title={tab.method}
-                className="method-badge app-mono max-w-16 shrink-0 truncate px-1 text-[10px] font-semibold leading-4"
+                className="method-label app-mono max-w-16 shrink-0 truncate px-0.5 text-[11px] font-semibold leading-4"
                 data-method={tab.method}
               >
                 {tab.method}

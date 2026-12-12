@@ -96,7 +96,7 @@ export const TreeRow = memo(function TreeRow({
     return () => window.clearTimeout(id);
   }, [isFolder, node.id, onOpenFolder, open, showInto]);
 
-  const indent = 4 + depth * 16;
+  const indent = 10 + depth * 16;
   const lineInset = indent + 2;
 
   function onDragStart(event: DragEvent<HTMLDivElement>) {
@@ -164,13 +164,13 @@ export const TreeRow = memo(function TreeRow({
               "relative flex h-full w-full select-none items-center gap-1.5 pr-2 text-left text-sm focus-visible:outline-1 focus-visible:outline-ring",
               isFolder && "font-medium",
               active
-                ? "bg-accent text-accent-foreground"
+                ? "bg-foreground/8 text-foreground shadow-[inset_2px_0_var(--app-accent)]"
                 : "text-foreground/85 hover:bg-secondary hover:text-foreground",
               isDragging && "opacity-40",
               showInto &&
                 "bg-[color-mix(in_oklab,var(--app-accent)_10%,transparent)] text-[var(--app-text)] ring-1 ring-[var(--app-accent)]",
             )}
-            style={{ paddingLeft: indent, borderRadius: "var(--app-radius)" }}
+            style={{ paddingLeft: indent }}
             onClick={() => {
               if (renaming) return;
               if (isFolder) {
@@ -196,7 +196,7 @@ export const TreeRow = memo(function TreeRow({
             ) : (
               <span
                 title={node.method}
-                className="method-badge app-mono min-w-11 max-w-16 shrink-0 truncate px-1 text-center text-[10px] font-semibold leading-4"
+                className="method-label app-mono min-w-11 max-w-16 shrink-0 truncate px-0.5 text-left text-[11px] font-semibold leading-4"
                 data-method={node.method}
               >
                 {node.method}

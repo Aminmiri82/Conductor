@@ -85,7 +85,7 @@ export function Segmented<T extends string>({
   return (
     <div
       onKeyDown={navigateOptions}
-      className="inline-flex max-w-full flex-wrap gap-0.5 border bg-muted p-0.5 text-xs"
+      className="inline-flex max-w-full flex-wrap divide-x overflow-hidden border text-xs"
       style={{
         borderColor: "var(--app-line)",
         borderRadius: "var(--app-radius)",
@@ -95,12 +95,11 @@ export function Segmented<T extends string>({
         <button
           key={id}
           className={cn(
-            "h-6 px-2.5 font-medium",
+            "h-7 px-3 font-medium",
             value === id
-              ? "bg-primary text-primary-foreground"
+              ? "bg-accent text-primary"
               : "text-muted-foreground hover:text-foreground",
           )}
-          style={{ borderRadius: "max(0px, calc(var(--app-radius) - 2px))" }}
           tabIndex={value === id ? 0 : -1}
           aria-pressed={value === id}
           onClick={() => onChange(id)}
