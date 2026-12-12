@@ -62,9 +62,10 @@ export function CollectionSidebar() {
   const activeCollectionId = useWorkspaceStore(
     (state) => state.activeCollectionId,
   );
-  const repository = collections.find(
+  const activeCollection = collections.find(
     (collection) => collection.id === activeCollectionId,
-  )?.repository;
+  );
+  const repository = activeCollection?.repository;
   const openRepository = useWorkspaceStore((state) => state.openRepository);
   const relinkRepository = useWorkspaceStore((state) => state.relinkRepository);
   const refreshing = useWorkspaceStore((state) => state.refreshingRepositories);
@@ -327,6 +328,7 @@ export function CollectionSidebar() {
           >
             <SelectTrigger
               aria-label="Active collection"
+              title={activeCollection?.name}
               className="h-8 min-w-0 flex-1 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs"
             >
               <SelectValue placeholder="No collection" />
@@ -340,7 +342,9 @@ export function CollectionSidebar() {
                       aria-label="Repository collection"
                     />
                   ) : null}
-                  {collectionLabel(collection, collections)}
+                  <span className="truncate">
+                    {collectionLabel(collection, collections)}
+                  </span>
                 </SelectItem>
               ))}
             </SelectContent>

@@ -67,8 +67,6 @@ export const commands = {
 	listCollections: () => __TAURI_INVOKE<CollectionSummary[]>("list_collections"),
 	listEnvironments: () => __TAURI_INVOKE<EnvironmentSummary[]>("list_environments"),
 	listVariables: (target: VariableTarget) => __TAURI_INVOKE<VariableEntry[]>("list_variables", { target }),
-	/**  Onboarding needs counts by scope, never the values themselves. */
-	missingRepositoryValues: (collectionId: string) => __TAURI_INVOKE<{ [key in string]: number }>("missing_repository_values", { collectionId }),
 	/**  `None` when the user cancels the dialog. */
 	pickAndImportPostmanCollection: () => __TAURI_INVOKE<ImportedCollection | null>("pick_and_import_postman_collection"),
 	renameCollection: (collectionId: string, name: string) => __TAURI_INVOKE<CollectionSummary[]>("rename_collection", { collectionId, name }),
@@ -442,7 +440,7 @@ export type SharePreview = {
 	sensitive: boolean,
 };
 
-export type SharedVariableChange = { kind: "value"; previous: string; value: string } | { kind: "requiredSecret" } | { kind: "makeShared"; preview: SharePreview };
+export type SharedVariableChange = { kind: "value"; previous: string; value: string } | { kind: "requiredSecret" } | { kind: "makeShared"; preview: SharePreview } | { kind: "makePrivate"; previous: string };
 
 /**
  *  What one editor changed in one target: keys to set and keys to remove.

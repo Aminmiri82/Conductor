@@ -1,3 +1,4 @@
+import { collectionLabel } from "@/features/collections/storageLocation";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import {
   type ChangeEvent,
@@ -12,14 +13,18 @@ import {
   Copy,
   Ellipsis,
   Lock,
-  LockOpen,
+  Globe,
   Pencil,
   Plus,
-  Power,
   Trash2,
   Upload,
 } from "lucide-react";
-import { CellInput, Row, TableFrame } from "@/components/EditableTable";
+import {
+  CellInput,
+  CheckboxCell,
+  Row,
+  TableFrame,
+} from "@/components/EditableTable";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -81,13 +86,6 @@ import {
   SectionTitle,
 } from "./SettingsParts";
 
-const columns = "grid-cols-[minmax(0,.8fr)_minmax(0,1.4fr)_108px]";
-const linkedColumns = "grid-cols-[minmax(0,.8fr)_minmax(0,1.4fr)_136px]";
-
-// Row actions stay out of the way until the row is hovered or focused.
-const onRowHover =
-  "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100";
-
 const pickerClass =
   "h-8 w-44 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs";
 
@@ -130,8 +128,16 @@ export function VariablesPane({
     initialTarget?.scope ??
       (activeCollectionId || collections[0] ? "environment" : "global"),
   );
-  const [pickedCollectionId, setPickedCollectionId] =
-    useState(activeCollectionId);
+  const [pickedCollectionId, setPickedCollectionId] = useState(() => {
+    if (initialTarget?.scope === "collection")
+      return initialTarget.collectionId;
+    if (initialTarget?.scope === "environment") {
+      return allEnvironments.find(
+        (item) => item.id === initialTarget.environmentId,
+      )?.collectionId;
+    }
+    return activeCollectionId;
+  });
   const selectedCollectionId = pickedCollectionId ?? collections[0]?.id ?? "";
   const selectedCollection = collections.find(
     (collection) => collection.id === selectedCollectionId,
@@ -186,7 +192,6 @@ export function VariablesPane({
   // The row whose key field takes focus after the next render: a row just
   // added or duplicated, or the one that takes a deleted row's place.
   const focusRow = useRef<number | null>(null);
-  const addAfterMenu = useRef(false);
   // The environment being renamed, in the heading or in its drawer row.
   const [renaming, setRenaming] = useState<Renaming | null>(null);
   const environmentInputRef = useRef<HTMLInputElement>(null);
@@ -378,9 +383,14 @@ export function VariablesPane({
   useEffect(() => {
     if (focusRequired.current && variables.length) {
       focusRequired.current = false;
-      document
-        .querySelector<HTMLInputElement>("input[data-missing-secret]")
-        ?.focus();
+      const input =
+        document.querySelector<HTMLInputElement>(
+          "input[data-missing-secret]",
+        ) ??
+        document.querySelector<HTMLInputElement>(
+          "input[data-variable-index]:not([readonly])",
+        );
+      input?.focus();
       return;
     }
     const index = focusRow.current;
@@ -617,25 +627,38 @@ export function VariablesPane({
   }
 
   const duplicates = duplicateKeys(variables);
-  const selectedCollectionName = selectedCollection?.name;
+  const collectionNames = useMemo(() => {
+    const groups = new Map<string, typeof collections>();
+    for (const item of collections) {
+      const group = groups.get(item.name);
+      if (group) group.push(item);
+      else groups.set(item.name, [item]);
+    }
+    const names = new Map<string, string>();
+    for (const group of groups.values()) {
+      for (const item of group)
+        names.set(item.id, collectionLabel(item, group));
+    }
+    return names;
+  }, [collections]);
+  const selectedCollectionName = collectionNames.get(selectedCollectionId);
 
   const newVariableButton = (
     <Button
       variant="ghost"
-      size="icon"
-      className="size-7 shrink-0 border border-[var(--app-line)] text-[var(--app-dim)]"
+      className="h-7 shrink-0 gap-1 border border-[var(--app-line)] px-2 text-xs text-[var(--app-dim)]"
       title="New variable (⌘N)"
       aria-label="New variable"
       onClick={addVariable}
     >
-      <Plus className="size-3.5" />
+      <Plus className="size-3.5" /> Variable <Kbd>⌘N</Kbd>
     </Button>
   );
 
   const table = target ? (
     <TableFrame className="bg-[var(--app-panel)]">
       <div
-        // Leaving the table saves at once rather than after the pause.
+        className="grid grid-cols-[24px_minmax(0,.8fr)_minmax(0,1.4fr)_auto]"
         onBlur={() => void flush()}
       >
         {variables.map((variable, index) => {
@@ -650,19 +673,35 @@ export function VariablesPane({
           return (
             <Row
               key={index}
-              columns={repositoryBacked ? linkedColumns : columns}
-              className="group relative hover:bg-[var(--app-panel-2)]"
+              columns="grid-cols-subgrid"
+              className="col-span-full focus-within:bg-[var(--app-panel-2)] hover:bg-[var(--app-panel-2)]"
             >
+              {unfilled ? (
+                <div />
+              ) : (
+                <CheckboxCell
+                  label={`Enable ${variable.key || "variable " + (index + 1)}`}
+                  checked={variable.enabled}
+                  onChange={(enabled) =>
+                    updateVariable(index, { enabled }, "now")
+                  }
+                />
+              )}
               <CellInput
                 data-variable-index={index}
                 className={cn(
-                  !variable.enabled && "text-[var(--app-dim)] line-through",
+                  !unfilled &&
+                    !variable.enabled &&
+                    "text-[var(--app-dim)] line-through",
+                  "truncate px-2 focus:text-clip md:text-xs",
                   duplicate && "text-destructive",
                 )}
                 value={variable.key}
                 aria-label={`Variable key ${index + 1}`}
                 placeholder="Key"
-                title={duplicate ? "This key is used twice" : undefined}
+                title={
+                  duplicate ? `${variable.key} is used twice` : variable.key
+                }
                 readOnly={variable.presentation?.fixedKey}
                 onChange={(event) =>
                   updateVariable(index, { key: event.target.value }, "typing")
@@ -672,7 +711,10 @@ export function VariablesPane({
                 <CellInput
                   data-variable-index={index}
                   className={cn(
-                    !variable.enabled && "text-[var(--app-dim)] line-through",
+                    !unfilled &&
+                      !variable.enabled &&
+                      "text-[var(--app-dim)] line-through",
+                    "px-2 md:text-xs",
                     variable.origin && "h-6",
                   )}
                   data-missing-secret={unfilled || undefined}
@@ -700,7 +742,7 @@ export function VariablesPane({
                   }
                 />
                 {variable.origin ? (
-                  <div className="-mt-1 px-3 pb-1 leading-none">
+                  <div className="-mt-1 px-2 pb-1 leading-none">
                     <VariableOrigin origin={variable.origin} />
                   </div>
                 ) : null}
@@ -713,29 +755,6 @@ export function VariablesPane({
                     setMasked(target, variable.key.trim(), masked)
                   }
                 />
-                {unfilled ? null : (
-                  <RowAction
-                    className={
-                      variable.enabled
-                        ? onRowHover
-                        : "text-[var(--app-accent)] hover:text-[var(--app-accent)]"
-                    }
-                    onClick={() =>
-                      updateVariable(
-                        index,
-                        { enabled: !variable.enabled },
-                        "now",
-                      )
-                    }
-                    title={
-                      variable.enabled
-                        ? `Disable ${variable.key}`
-                        : `Enable ${variable.key}`
-                    }
-                  >
-                    <Power />
-                  </RowAction>
-                )}
                 <VariableActions
                   variable={variable}
                   target={target}
@@ -778,19 +797,25 @@ export function VariablesPane({
             value={selectedCollectionId}
             onValueChange={setPickedCollectionId}
           >
-            <SelectTrigger className={pickerClass} aria-label="Collection">
+            <SelectTrigger
+              className={pickerClass}
+              aria-label="Collection"
+              title={selectedCollectionName}
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               {collections.map((collection) => (
                 <SelectItem key={collection.id} value={collection.id}>
-                  {collection.name}
+                  <span className="truncate">
+                    {collectionNames.get(collection.id)}
+                  </span>
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         ) : null}
-        <div className="ml-auto flex shrink-0 items-center gap-3">
+        <div className="ml-auto flex min-w-0 items-center gap-3 wrap-anywhere">
           <SaveState
             status={status}
             duplicate={[...duplicates][0]}
@@ -811,21 +836,12 @@ export function VariablesPane({
         </p>
       ) : null}
       {repositoryBacked && target ? (
-        <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-[var(--app-dim)]">
-          <span className="min-w-0 break-all">
-            {privateFile ? "Private" : "Public"} · Edits save privately to{" "}
-            <code>{localFile}</code>
-          </span>
-          {!privateFile ? (
-            <Button
-              variant="ghost"
-              className={cn(outlineButton, "ml-auto")}
-              onClick={() => setSharedEdit({ target })}
-            >
-              <Lock className="size-3.5" />
-              Declare required secret
-            </Button>
-          ) : null}
+        <div
+          className="mb-3 truncate text-xs text-[var(--app-dim)]"
+          title={`.conductor/${localFile}`}
+        >
+          {privateFile ? "Private environment" : "Private edits"} ·{" "}
+          <code>{localFile}</code>
         </div>
       ) : null}
       {dialog ? (
@@ -847,7 +863,7 @@ export function VariablesPane({
       ) : null}
       {scope === "global" ? (
         <>
-          <div className="mb-3 -ml-2 flex min-h-8 items-center gap-2.5">
+          <div className="mb-3 -ml-2 flex min-h-8 flex-wrap items-center gap-2">
             <EditableTitle name="Globals" label="Globals" />
             {newVariableButton}
           </div>
@@ -862,7 +878,7 @@ export function VariablesPane({
       ) : null}
       {scope === "environment" && collections.length ? (
         environments.length ? (
-          <div className="grid grid-cols-[184px_minmax(0,1fr)] gap-4">
+          <div className="grid grid-cols-1 min-[52rem]:grid-cols-[184px_minmax(0,1fr)] gap-4">
             <ListDrawer
               title="Environments"
               items={environments.map((environment) => ({
@@ -899,7 +915,7 @@ export function VariablesPane({
               }
               editLabel="Environment name"
               onFinishEdit={(id, name) => void finishRename(id, name)}
-              createTitle="New environment"
+              createTitle="New environment (⌘⇧N)"
               onCreate={() => void createEnvironment()}
               actions={
                 <Button
@@ -916,7 +932,7 @@ export function VariablesPane({
             />
             {selectedEnvironment ? (
               <div className="min-w-0">
-                <div className="mb-3 -ml-2 flex min-h-8 items-center gap-2.5">
+                <div className="mb-3 -ml-2 flex min-h-8 flex-wrap items-center gap-2">
                   <EditableTitle
                     key={selectedEnvironment.id}
                     name={selectedEnvironment.name}
@@ -932,12 +948,14 @@ export function VariablesPane({
                       void finishRename(selectedEnvironment.id, name)
                     }
                   />
+                  {newVariableButton}
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button
                         variant="ghost"
                         size="icon"
                         className="size-7 shrink-0 border border-[var(--app-line)] text-[var(--app-dim)]"
+                        data-environment-actions=""
                         title="More environment actions"
                       >
                         <Ellipsis className="size-3.5" />
@@ -945,28 +963,9 @@ export function VariablesPane({
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
                       align="end"
-                      className="w-52"
-                      // Every item moves focus on purpose (the name field, a
-                      // new row, the delete prompt); returning it to this
-                      // trigger would undo that. The menu holds focus until
-                      // it has closed, so the new row is added only then.
-                      onCloseAutoFocus={(event) => {
-                        event.preventDefault();
-                        if (!addAfterMenu.current) return;
-                        addAfterMenu.current = false;
-                        addVariable();
-                      }}
+                      className="min-w-60"
+                      onCloseAutoFocus={(event) => event.preventDefault()}
                     >
-                      <DropdownMenuItem
-                        onSelect={() => {
-                          addAfterMenu.current = true;
-                        }}
-                      >
-                        <Plus />
-                        New variable
-                        <DropdownMenuShortcut>⌘N</DropdownMenuShortcut>
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
                       {linked ? (
                         privateFile ? (
                           <DropdownMenuItem
@@ -977,7 +976,7 @@ export function VariablesPane({
                               })
                             }
                           >
-                            <LockOpen />
+                            <Globe />
                             Make public…
                           </DropdownMenuItem>
                         ) : (
@@ -1024,7 +1023,10 @@ export function VariablesPane({
               <Button
                 variant="ghost"
                 className={outlineButton}
-                onClick={() => void createEnvironment()}
+                onClick={(event) => {
+                  event.currentTarget.focus();
+                  void createEnvironment();
+                }}
               >
                 <Plus className="size-3.5" />
                 New environment
@@ -1047,7 +1049,8 @@ export function VariablesPane({
         <div
           className={cn(
             "grid gap-4",
-            collections.length > 1 && "grid-cols-[184px_minmax(0,1fr)]",
+            collections.length > 1 &&
+              "grid-cols-1 min-[52rem]:grid-cols-[184px_minmax(0,1fr)]",
           )}
         >
           {collections.length > 1 ? (
@@ -1055,7 +1058,7 @@ export function VariablesPane({
               title="Collections"
               items={collections.map((collection) => ({
                 id: collection.id,
-                name: collection.name,
+                name: collectionNames.get(collection.id) ?? collection.name,
                 markTitle:
                   collection.id === activeCollectionId
                     ? "Open in the sidebar"
@@ -1066,7 +1069,7 @@ export function VariablesPane({
             />
           ) : null}
           <div className="min-w-0">
-            <div className="mb-3 -ml-2 flex min-h-8 items-center gap-2.5">
+            <div className="mb-3 -ml-2 flex min-h-8 flex-wrap items-center gap-2">
               {/* Collections are renamed on the Collections page. */}
               <EditableTitle
                 name={selectedCollectionName ?? ""}
@@ -1090,32 +1093,4 @@ function focusedVariableIndex() {
 
 function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="mx-1 text-[10px] opacity-60">{children}</kbd>;
-}
-
-function RowAction({
-  className,
-  title,
-  onClick,
-  children,
-}: {
-  className?: string;
-  title: string;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <Button
-      variant="ghost"
-      size="icon"
-      className={cn(
-        "size-6 shrink-0 text-[var(--app-dim)] focus-visible:opacity-100 [&_svg]:size-3",
-        className,
-      )}
-      onClick={onClick}
-      title={title}
-      aria-label={title}
-    >
-      {children}
-    </Button>
-  );
 }

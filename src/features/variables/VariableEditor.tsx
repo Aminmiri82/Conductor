@@ -14,6 +14,8 @@ import {
   HeaderRow,
   Row,
 } from "@/components/EditableTable";
+import { openSettings } from "@/features/shell/openSettings";
+import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
@@ -97,7 +99,7 @@ const scopeOptions = [
 ] as const satisfies readonly (readonly [VariableScope, string])[];
 
 const columns =
-  "grid-cols-[32px_minmax(105px,.8fr)_112px_minmax(130px,1.2fr)_66px_108px]";
+  "grid-cols-[24px_minmax(80px,.8fr)_106px_minmax(178px,1.5fr)_36px_80px]";
 
 type Session = {
   stored: ScopedVariables;
@@ -300,19 +302,32 @@ const VariableEditor = memo(function VariableEditor({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex min-h-12 items-center justify-between gap-3 border-b border-[var(--app-line)] px-4 py-2">
-        <div className="min-w-0 text-xs text-[var(--app-dim)]">
-          Changes save automatically. Masking only affects this device.
-          {activeEnvironment?.name
-            ? ` Active environment: ${activeEnvironment?.name}.`
-            : ""}
-          {linked
-            ? activeEnvironment?.privateFile
-              ? ` Environment edits stay in .conductor/${activeEnvironment.privateFile}.`
-              : " Collection and environment edits stay in their .local.json files."
-            : ""}
+      <div className="flex shrink-0 items-center gap-2 border-b border-[var(--app-line)] px-4 py-1.5 text-xs">
+        <div className="flex min-w-0 flex-1 items-center gap-1 text-[var(--app-dim)]">
+          <span className="truncate" title={activeEnvironment?.name}>
+            {activeEnvironment?.name ?? "No environment"}
+          </span>
+          <span className="shrink-0">
+            · {linked ? "Edits save privately" : "Autosave on"}
+          </span>
         </div>
         <SaveState status={status} onRetry={() => void autosaver.flush()} />
+        <Button
+          variant="ghost"
+          className="h-7 px-2 text-xs"
+          onClick={async (event) => {
+            event.currentTarget.focus();
+            if (!(await autosaver.flush())) return;
+            openSettings({
+              tab: "variables",
+              target: environmentId
+                ? { scope: "environment", environmentId }
+                : { scope: "collection", collectionId },
+            });
+          }}
+        >
+          Manage variables
+        </Button>
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <div className="p-4">
@@ -337,7 +352,11 @@ const VariableEditor = memo(function VariableEditor({
                 if (!target) return null;
                 const masked = isMasked(target, row.key, row.sensitive);
                 return (
-                  <Row key={row.key} columns={columns}>
+                  <Row
+                    key={row.key}
+                    columns={columns}
+                    className="focus-within:bg-[var(--app-panel-2)]"
+                  >
                     {row.origin === "missingSecret" && !row.value ? (
                       <div />
                     ) : (
@@ -348,7 +367,10 @@ const VariableEditor = memo(function VariableEditor({
                       />
                     )}
                     <div className="min-w-0 px-2">
-                      <div className="app-mono truncate text-xs text-[var(--app-text)]">
+                      <div
+                        title={row.key}
+                        className="app-mono truncate text-xs text-[var(--app-text)]"
+                      >
                         {row.key}
                       </div>
                       <VariableOrigin origin={row.origin} />
@@ -365,7 +387,7 @@ const VariableEditor = memo(function VariableEditor({
                     >
                       <SelectTrigger
                         aria-label={`Scope for ${row.key}`}
-                        className="h-8 rounded-none border-0 bg-transparent px-2 text-xs shadow-none focus:ring-0"
+                        className="h-8 w-full min-w-0 gap-0.5 rounded-none border-0 bg-transparent px-1 text-xs shadow-none focus:ring-0"
                       >
                         <SelectValue />
                       </SelectTrigger>
@@ -382,6 +404,7 @@ const VariableEditor = memo(function VariableEditor({
                       </SelectContent>
                     </Select>
                     <CellInput
+                      className="px-1.5 md:text-xs"
                       value={row.value}
                       aria-label={`Value for ${row.key}`}
                       type={masked ? "password" : "text"}

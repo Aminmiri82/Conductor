@@ -399,6 +399,7 @@ pub enum SharedVariableChange {
     Value { previous: String, value: String },
     RequiredSecret,
     MakeShared { preview: SharePreview },
+    MakePrivate { previous: String },
 }
 
 #[derive(PartialEq, Serialize, Deserialize, specta::Type)]

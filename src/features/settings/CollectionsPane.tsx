@@ -1,4 +1,5 @@
 import { collectionLabel } from "@/features/collections/storageLocation";
+import { openSettings } from "@/features/shell/openSettings";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { RepositoryPublishScope } from "@/bindings";
 import RepositoryCreateDialog from "@/features/collections/RepositoryCreateDialog";
@@ -6,6 +7,7 @@ import { mayDiscardDrafts } from "@/features/workspace/discardDrafts";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
+  ChevronRight,
   Download,
   Library,
   Plus,
@@ -34,6 +36,7 @@ import type {
   CollectionStats,
   CollectionSummary,
   MethodCount,
+  VariableTarget,
 } from "@/features/types";
 import {
   remapEnvironment,
@@ -258,7 +261,8 @@ export function CollectionsPane() {
         <div
           className={cn(
             "grid gap-4",
-            collections.length > 1 && "grid-cols-[184px_minmax(0,1fr)]",
+            collections.length > 1 &&
+              "grid-cols-1 min-[52rem]:grid-cols-[184px_minmax(0,1fr)]",
           )}
         >
           {collections.length > 1 ? (
@@ -458,13 +462,13 @@ function CollectionDetail({
     }
   }
 
-  const variableCount = profile
-    ? profile.collectionVariableCount +
-      profile.environments.reduce((sum, e) => sum + e.variableCount, 0)
-    : undefined;
+  const collectionTarget = {
+    scope: "collection",
+    collectionId: collection.id,
+  } as const;
 
   return (
-    <div className="min-w-0">
+    <div className="@container min-w-0">
       <div className="mb-3 -ml-2 flex min-h-8 flex-wrap items-center gap-2.5">
         <EditableTitle
           name={collection.name}
@@ -578,7 +582,7 @@ function CollectionDetail({
         className="mb-4 border-y border-[var(--app-line)] py-3 text-xs"
       >
         <h3 className="font-medium">
-          Storage · {repository ? "Repository" : "On this device"}
+          {repository ? "Storage · Repository" : "Storage"}
         </h3>
         <p className="mt-1 select-text wrap-anywhere text-[var(--app-dim)]">
           {repository
@@ -725,11 +729,23 @@ function CollectionDetail({
         </div>
       ) : null}
 
-      <div className="mb-3 grid grid-cols-[repeat(auto-fit,minmax(128px,1fr))] gap-2">
+      <div className="mb-3 grid grid-cols-2 gap-2 @[34rem]:grid-cols-4">
         <Tile value={stats?.requestCount} label="Requests" />
         <Tile value={stats?.folderCount} label="Folders" />
         <Tile value={stats?.environmentCount} label="Environments" />
-        <Tile value={variableCount} label="Variables" />
+        <button
+          aria-label={`Edit collection variables for ${collection.name}`}
+          className="relative text-left hover:text-[var(--app-accent)]"
+          onClick={() =>
+            openSettings({ tab: "variables", target: collectionTarget })
+          }
+        >
+          <Tile
+            value={profile?.collectionVariableCount}
+            label="Collection vars"
+          />
+          <ChevronRight className="absolute top-1/2 right-2 size-3.5 -translate-y-1/2" />
+        </button>
       </div>
 
       {profile ? (
@@ -742,17 +758,21 @@ function CollectionDetail({
           {profile.environments.length || profile.collectionVariableCount ? (
             <Section title="Environments" aside="variables">
               {profile.environments.map((environment) => (
-                <Row key={environment.id}>
-                  <span className="min-w-0 flex-1 truncate">
-                    {environment.name}
-                  </span>
-                  <Mono>{environment.variableCount}</Mono>
-                </Row>
+                <VariableLink
+                  key={environment.id}
+                  name={environment.name}
+                  count={environment.variableCount}
+                  target={{
+                    scope: "environment",
+                    environmentId: environment.id,
+                  }}
+                />
               ))}
-              <Row className="text-[var(--app-dim)]">
-                <span className="flex-1">Collection-level</span>
-                <Mono>{profile.collectionVariableCount}</Mono>
-              </Row>
+              <VariableLink
+                name="Collection-level"
+                count={profile.collectionVariableCount}
+                target={collectionTarget}
+              />
             </Section>
           ) : null}
           <Section title="Details">
@@ -859,25 +879,27 @@ function Section({
   );
 }
 
-function Row({
-  className,
-  children,
+function VariableLink({
+  name,
+  count,
+  target,
 }: {
-  className?: string;
-  children: ReactNode;
+  name: string;
+  count: number;
+  target: VariableTarget;
 }) {
   return (
-    <div className={cn("flex h-6 items-center gap-2 text-xs", className)}>
-      {children}
-    </div>
-  );
-}
-
-function Mono({ children }: { children: ReactNode }) {
-  return (
-    <span className="app-mono text-[11px] text-[var(--app-dim)]">
-      {children}
-    </span>
+    <button
+      className="flex h-7 w-full items-center gap-2 text-left text-xs hover:text-[var(--app-accent)]"
+      title={`Edit ${name} variables`}
+      onClick={() => openSettings({ tab: "variables", target })}
+    >
+      <span className="min-w-0 flex-1 truncate">{name}</span>
+      <span className="app-mono text-[11px] text-[var(--app-dim)]">
+        {count}
+      </span>
+      <ChevronRight className="size-3.5 text-[var(--app-dim)]" />
+    </button>
   );
 }
 

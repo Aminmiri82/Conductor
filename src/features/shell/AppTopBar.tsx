@@ -1,4 +1,10 @@
-import { PanelLeftClose, PanelLeftOpen, Settings } from "lucide-react";
+import {
+  Globe,
+  Lock,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -75,12 +81,12 @@ export function AppTopBar({ onOpenSettings }: { onOpenSettings: () => void }) {
           <SelectItem value="__none__">No environment</SelectItem>
           {environments.map((environment) => (
             <SelectItem key={environment.id} value={environment.id}>
-              {environment.name}
-              {environment.privateFile
-                ? " · Private"
-                : environment.sharedFile
-                  ? " · Public"
-                  : ""}
+              {environment.privateFile ? (
+                <Lock className="size-3.5" aria-label="Private" />
+              ) : environment.sharedFile ? (
+                <Globe className="size-3.5" aria-label="Public" />
+              ) : null}
+              <span className="truncate">{environment.name}</span>
             </SelectItem>
           ))}
         </SelectContent>

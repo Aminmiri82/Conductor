@@ -46,7 +46,7 @@ export function AppShell() {
     // Settings opens on Appearance; the last tab is not restored. ⌘, while
     // it is open leaves the tab alone.
     function openSettings(event: Event) {
-      if (!settingsOpen) {
+      if (!settingsOpen || event instanceof CustomEvent) {
         const destination =
           event instanceof CustomEvent
             ? (event.detail as SettingsDestination)
@@ -139,7 +139,10 @@ export function AppShell() {
             }}
             initialTarget={initialTarget}
             tab={settingsTab}
-            onTabChange={setSettingsTab}
+            onTabChange={(tab) => {
+              setInitialTarget(undefined);
+              setSettingsTab(tab);
+            }}
             updateCheckRequested={updateCheckRequested}
             consumeUpdateCheck={consumeUpdateCheck}
           />

@@ -40,9 +40,6 @@ const ResponseViewer = lazy(() =>
 const VariablesSection = lazy(
   () => import("@/features/variables/VariableEditor"),
 );
-const RepositoryWelcome = lazy(
-  () => import("@/features/collections/RepositoryWelcome"),
-);
 const RepositoryConflict = lazy(() => import("./RepositoryConflict"));
 
 // Split into sections that each select only the draft fields they render,
@@ -62,20 +59,17 @@ export function RequestWorkspace() {
     state.collections.find((item) => item.id === state.activeCollectionId),
   );
   if (!activeRequestId || !hasDraft) {
-    if (!activeRequestId && collection?.repository)
-      return (
-        <section className="flex h-full items-center justify-center">
-          <Suspense>
-            <RepositoryWelcome key={collection.id} collection={collection} />
-          </Suspense>
-        </section>
-      );
+    if (collection?.repository) return null;
     return (
       <section className="flex h-full items-center justify-center bg-[var(--app-bg)]">
         <div className="max-w-sm text-center">
-          <div className="text-sm font-medium">No request selected</div>
+          <div className="text-sm font-medium">
+            {collection ? "No request selected" : "No collection selected"}
+          </div>
           <div className="mt-2 text-xs leading-5 text-[var(--app-dim)]">
-            Choose a request from the collection sidebar.
+            {collection
+              ? "Choose a request from the sidebar or press ⌘O to search."
+              : "Use + in the sidebar to create a collection or open a repository."}
           </div>
         </div>
       </section>

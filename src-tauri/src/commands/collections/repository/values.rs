@@ -1137,6 +1137,25 @@ pub(crate) fn edit_shared(
             }
             after.values.insert(key.into(), value);
         }
+        SharedVariableChange::MakePrivate { previous } => {
+            if before.values.get(key) != Some(&previous) {
+                return Err(input(format!(
+                    "The shared value for {key:?} changed on disk. Refresh and try again."
+                )));
+            }
+            let local = local_path(local_scope(&path));
+            let (original, entries) = read_file(&target.root, &local)?;
+            if entries.contains_key(key) {
+                return Err(input(format!(
+                    "A private value for {key:?} already exists. Refresh and review it first."
+                )));
+            }
+            // Write privately first so a failed shared-file update never loses the value.
+            let mut next = entries.clone();
+            next.insert(key.into(), LocalValue::Plain(previous));
+            write_file(&target.root, &local, original.as_deref(), &entries, &next)?;
+            after.values.remove(key);
+        }
         SharedVariableChange::RequiredSecret => {
             if before.values.contains_key(key) {
                 return Err(input(format!(

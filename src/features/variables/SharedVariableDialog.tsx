@@ -15,7 +15,7 @@ import { requireVariableSave } from "./autosave";
 import { api } from "@/lib/tauri";
 
 export function SharedVariableDialog({
-  edit: { target, key: variableKey, localValue },
+  edit,
   onClose,
   prepare,
 }: {
@@ -23,16 +23,18 @@ export function SharedVariableDialog({
   onClose: () => void;
   prepare: () => Promise<boolean>;
 }) {
+  const [opener] = useState(() => document.activeElement);
   const { isMasked } = useVariableMasks();
   const [revealed, setRevealed] = useState(false);
-  const declaring = variableKey === undefined;
-  const promoting = localValue !== undefined;
+  const { target, key: variableKey } = edit;
+  const promoting = edit.kind === "makePublic";
+  const makingPrivate = edit.kind === "makePrivate";
   const [preview, setPreview] = useState<SharePreview>();
   const [confirmed, setConfirmed] = useState(false);
   const title = promoting
     ? "Make public"
-    : declaring
-      ? "Declare required secret"
+    : makingPrivate
+      ? "Make private"
       : "Edit public value";
   const [previous, setPrevious] = useState<string>();
   const [text, setText] = useState("");
@@ -40,15 +42,15 @@ export function SharedVariableDialog({
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (variableKey === undefined) return;
+    if (makingPrivate) return;
     let open = true;
     async function load(key: string) {
-      if (localValue !== undefined) {
+      if (edit.kind === "makePublic") {
         await requireVariableSave(prepare);
         if (!open) return;
         const result = await api.previewVariableShare(target, key);
         if (!open) return;
-        if (result.value !== localValue) {
+        if (result.value !== edit.value) {
           setError(
             "The saved value differs from this row. Refresh and review it before sharing.",
           );
@@ -68,16 +70,14 @@ export function SharedVariableDialog({
     return () => {
       open = false;
     };
-  }, [target, variableKey, localValue, prepare]);
+  }, [target, variableKey, edit, makingPrivate, prepare]);
 
-  const masked =
-    variableKey !== undefined &&
-    isMasked(target, variableKey, preview?.sensitive ?? false);
+  const masked = isMasked(target, variableKey, preview?.sensitive ?? false);
   let change: SharedVariableChange | undefined;
   if (promoting) {
     if (preview && confirmed) change = { kind: "makeShared", preview };
-  } else if (declaring) {
-    if (text.trim()) change = { kind: "requiredSecret" };
+  } else if (makingPrivate) {
+    change = { kind: "makePrivate", previous: edit.value };
   } else if (previous !== undefined) {
     change = { kind: "value", previous, value: text };
   }
@@ -87,11 +87,7 @@ export function SharedVariableDialog({
     setError(undefined);
     try {
       if (!promoting) await requireVariableSave(prepare);
-      const refresh = await api.saveSharedVariable(
-        target,
-        variableKey ?? text,
-        change,
-      );
+      const refresh = await api.saveSharedVariable(target, variableKey, change);
       const { applyRepositoryRefresh } =
         await import("@/features/workspace/repositoryWorkspace");
       await applyRepositoryRefresh(refresh);
@@ -107,6 +103,10 @@ export function SharedVariableDialog({
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent
         showCloseButton={false}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (opener instanceof HTMLElement) opener.focus();
+        }}
         className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-md"
       >
         <DialogHeader>
@@ -118,8 +118,12 @@ export function SharedVariableDialog({
                 {target.scope}. Anyone with repository access can read it once
                 committed. This removes your local override.
               </>
-            ) : declaring ? (
-              "The repository stores the name. Each teammate sets their value locally."
+            ) : makingPrivate ? (
+              <>
+                Move <strong>{variableKey}</strong> to your local file and
+                remove it from the shared {target.scope} file. This won’t erase
+                it from Git history.
+              </>
             ) : (
               `Change the public default for ${variableKey} in the repository.`
             )}
@@ -184,14 +188,14 @@ export function SharedVariableDialog({
                 </p>
               )
             )
-          ) : (
+          ) : makingPrivate ? null : (
             <label className="grid gap-1.5 text-xs">
-              {declaring ? "Secret key" : "Public value"}
+              Public value
               <Input
                 value={text}
                 type={masked && !revealed ? "password" : "text"}
                 disabled={saving}
-                readOnly={!declaring && previous === undefined}
+                readOnly={previous === undefined}
                 onChange={(event) => setText(event.target.value)}
               />
             </label>
@@ -211,11 +215,7 @@ export function SharedVariableDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={!change || saving}>
-              {promoting
-                ? "Make public"
-                : declaring
-                  ? "Declare"
-                  : "Save public value"}
+              {edit.kind === "edit" ? "Save public value" : title}
             </Button>
           </div>
         </form>

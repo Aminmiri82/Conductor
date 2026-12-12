@@ -376,7 +376,7 @@ fn declaring_a_required_secret_writes_only_its_name_and_rejects_a_shared_value()
 }
 
 #[test]
-fn promoting_a_local_value_updates_only_its_scope_and_removes_the_override() {
+fn making_a_variable_public_then_private_preserves_its_value_and_scope() {
     let root = Scratch::new();
     let mut connection = test_connection();
     let link = connect(&mut connection, &root.0, true, None).unwrap();
@@ -450,7 +450,63 @@ fn promoting_a_local_value_updates_only_its_scope_and_removes_the_override() {
         } else {
             assert!(!env_local.exists());
         }
+
+        values::edit_shared(
+            &connection,
+            &target,
+            "region",
+            SharedVariableChange::MakePrivate {
+                previous: value.into(),
+            },
+        )
+        .unwrap();
+        refresh_all(&mut connection).unwrap();
+        let shared: serde_json::Value =
+            serde_json::from_slice(&fs::read(directory.join(path)).unwrap()).unwrap();
+        assert!(shared.get("region").is_none());
+        let row = read_variables(&connection, scope)
+            .unwrap()
+            .into_iter()
+            .find(|row| row.key == "region")
+            .unwrap();
+        assert_eq!(
+            row.origin,
+            Some(crate::commands::models::VariableOrigin::Local)
+        );
+        assert_eq!(row.value, value);
+        assert!(row.enabled);
+        assert!(fs::read_to_string(&local).unwrap().contains("keep"));
     }
+}
+
+#[test]
+fn making_private_rejects_a_changed_default_or_a_new_override() {
+    let root = Scratch::new();
+    let mut db = test_connection();
+    let scope = VariableTarget::Collection {
+        collection_id: connect(&mut db, &root.0, true, None).unwrap().collection_id,
+    };
+    let target = values::target(&db, &scope).unwrap().unwrap();
+    let dir = root.0.join(".conductor/variables/collection");
+    let shared = dir.join("collection.json");
+    let local = dir.join("collection.local.json");
+    let make_private = |previous: &str| {
+        values::edit_shared(
+            &db,
+            &target,
+            "region",
+            SharedVariableChange::MakePrivate {
+                previous: previous.into(),
+            },
+        )
+    };
+    fs::write(&shared, br#"{"region":"east"}"#).unwrap();
+    assert!(make_private("west").is_err());
+    assert!(!local.exists());
+    fs::write(&local, br#"{"region":"north"}"#).unwrap();
+    assert!(make_private("east").is_err());
+    assert_eq!(fs::read(shared).unwrap(), br#"{"region":"east"}"#);
+    assert_eq!(fs::read(local).unwrap(), br#"{"region":"north"}"#);
 }
 
 #[test]

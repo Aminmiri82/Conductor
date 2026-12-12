@@ -102,24 +102,6 @@ impl VariableContext {
     }
 }
 
-/// Onboarding needs counts by scope, never the values themselves.
-#[tauri::command(async)]
-#[specta::specta]
-pub fn missing_repository_values(
-    collection_id: String,
-    state: State<'_, AppState>,
-) -> Result<std::collections::BTreeMap<String, u32>, CommandError> {
-    Ok(state.database.with_read_connection(|connection| {
-        let mut statement = connection.prepare(
-            "SELECT scope_id, COUNT(*) FROM repository_variables
-             WHERE collection_id = ?1 AND (required_secret OR local_required) AND (NOT enabled OR coalesce(value, '') = '')
-             GROUP BY scope_id"
-        )?;
-        let rows = statement.query_map([collection_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    })?)
-}
-
 #[tauri::command(async)]
 #[specta::specta]
 pub fn list_environments(

@@ -4,11 +4,11 @@ export function collectionLabel(
   collection: CollectionSummary,
   collections: CollectionSummary[],
 ) {
+  if (!collection.repository) return collection.name;
   const duplicates = collections.filter(
     (item) => item.name === collection.name,
   );
   if (duplicates.length < 2) return collection.name;
-  if (!collection.repository) return collection.name + " · On device";
   const parts = collection.repository.root.split(/[\\/]/);
   for (let count = 1; count <= parts.length; count++) {
     const suffix = parts.slice(-count).join("/");

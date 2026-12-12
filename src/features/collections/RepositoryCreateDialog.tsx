@@ -51,6 +51,13 @@ export default function RepositoryCreateDialog({
     }
   }
 
+  const reviewScopes = preview?.filter(
+    (scope) =>
+      scope.environmentId !== null ||
+      scope.enabledKeys.length ||
+      scope.disabledKeys.length ||
+      scope.secretKeys.length,
+  );
   const needsConfirmation = preview?.some(
     (scope) =>
       !scope.confirmedCredentials && publicCredentials(scope).length > 0,
@@ -170,7 +177,7 @@ export default function RepositoryCreateDialog({
                 Reviewing variables…
               </p>
             )}
-            {preview && (
+            {preview && reviewScopes?.length ? (
               <>
                 <div className="space-y-1 text-xs">
                   <h3 className="font-medium">Review visibility</h3>
@@ -181,7 +188,7 @@ export default function RepositoryCreateDialog({
                   </p>
                 </div>
                 <div className="divide-y divide-[var(--app-line)] rounded-md border border-[var(--app-line)] text-xs">
-                  {preview.map((scope) => (
+                  {reviewScopes.map((scope) => (
                     <ScopeReview
                       key={scope.path}
                       scope={scope}
@@ -195,12 +202,13 @@ export default function RepositoryCreateDialog({
                   ))}
                 </div>
                 <FileSummary scopes={preview} />
-                <p className="text-xs text-[var(--app-dim)]">
-                  Requests are public. Check URLs, bodies, scripts and custom
-                  headers for secrets. You choose when to commit and push in
-                  Git.
-                </p>
               </>
+            ) : null}
+            {preview && (
+              <p className="text-xs text-[var(--app-dim)]">
+                Requests are public. Check URLs, bodies, scripts and custom
+                headers for secrets. You choose when to commit and push in Git.
+              </p>
             )}
             {error && (
               <div role="alert" className="space-y-2 text-xs">

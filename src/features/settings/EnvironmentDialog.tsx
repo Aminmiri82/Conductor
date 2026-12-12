@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type {
   EnvironmentSummary,
   PrivateEnvironmentAction,
@@ -40,6 +40,8 @@ export function EnvironmentDialog({
   onSaved: (id: string) => Promise<void>;
   onClose: () => void;
 }) {
+  const nameInput = useRef<HTMLInputElement>(null);
+  const [opener] = useState(() => document.activeElement);
   const [name, setName] = useState(
     mode.kind === "copy" ? mode.source.name + " copy" : "",
   );
@@ -99,9 +101,26 @@ export function EnvironmentDialog({
         if (!open && !saving) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-md">
+      <DialogContent
+        className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-md"
+        onOpenAutoFocus={(event) => {
+          if (!nameInput.current) return;
+          event.preventDefault();
+          nameInput.current.focus();
+          nameInput.current.select();
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (opener instanceof HTMLElement && opener.isConnected)
+            opener.focus();
+          else
+            document
+              .querySelector<HTMLElement>("[data-environment-actions]")
+              ?.focus();
+        }}
+      >
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle className="pr-6">
             {sharing
               ? `Make “${mode.source.name}” public`
               : copying
@@ -177,6 +196,7 @@ export function EnvironmentDialog({
           ) : (
             <>
               <Input
+                ref={nameInput}
                 aria-label="Environment name"
                 placeholder="Environment name"
                 value={name}

@@ -1,12 +1,15 @@
-import { Pencil, Share2, Trash2, Undo2 } from "lucide-react";
+import { Globe, Lock, Pencil, Trash2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { VariableEntry, VariableTarget } from "@/features/types";
 
 export type PublicEdit = {
   target: VariableTarget;
-  key?: string;
-  localValue?: string;
-};
+  key: string;
+} & (
+  | { kind: "edit" }
+  | { kind: "makePublic"; value: string }
+  | { kind: "makePrivate"; value: string }
+);
 
 export function VariableActions({
   variable,
@@ -34,15 +37,22 @@ export function VariableActions({
   ) {
     actions.push({
       title: "Make public",
-      icon: Share2,
-      run: () => onEdit({ target, key, localValue: value }),
+      icon: Globe,
+      run: () => onEdit({ kind: "makePublic", target, key, value }),
+    });
+  }
+  if (origin === "shared" && presentation?.editShared) {
+    actions.push({
+      title: "Make private",
+      icon: Lock,
+      run: () => onEdit({ kind: "makePrivate", target, key, value }),
     });
   }
   if (presentation?.editShared) {
     actions.push({
       title: "Edit public value",
       icon: Pencil,
-      run: () => onEdit({ target, key }),
+      run: () => onEdit({ kind: "edit", target, key }),
     });
   }
   if (onRemove && !missing && presentation?.removal !== "none") {
@@ -65,7 +75,10 @@ export function VariableActions({
       title={title}
       aria-label={key ? `${title} for ${key}` : title}
       disabled={disabled}
-      onClick={run}
+      onClick={(event) => {
+        event.currentTarget.focus();
+        run();
+      }}
     >
       <Icon className="size-3.5" />
     </Button>
