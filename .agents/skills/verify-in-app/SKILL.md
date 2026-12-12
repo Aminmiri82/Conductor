@@ -14,6 +14,8 @@ pnpm agent:start
 pnpm agent:status
 ```
 
+For a release agent with memory and startup counters use `pnpm agent:start --perf`. Its status reports the release profile. The launcher copies the executable to the same tracked agent bundle. Sample with `pnpm agent:control perf_checkpoint`. For repeatable numbers use the measuring-performance skill.
+
 Status must succeed before computer use, after resuming verification and whenever the window appears to have closed. Check the PID, start time, executable, bundle identifier, isolated SQLite file, loopback listener and authenticated snapshot PID. The launcher checks these for you.
 
 Target only the reported **com.yaramiri.conductor.agent** bundle. If multiple checkouts registered the identifier, use the exact absolute bundle path from verified status. Confirm the title **Conductor Agent — isolated data**. Stop on mismatch. Never launch by name or use computer use to launch an app. Never target the installed app. Restart with the launcher after code changes. There is no hot reload.
@@ -33,7 +35,7 @@ pnpm agent:control send
 pnpm agent:control snapshot
 ```
 
-Commands enqueue work. Before continuing, check the collection name, active tab, sending, ready, status and error fields. The [adapter](../../../scripts/agent/mcp.ts) exposes these commands to MCP clients. The launcher authenticates each call. Never print the token. Use the [fixture](../../../scripts/echo/echo-collection.json) for query, folder auth, body formats, scripts, errors, slow replies and binary downloads.
+Commands enqueue work. The snapshot reports open dialogs and variable editor visibility. Use `dismiss` to cancel a dialog and `discard` only to confirm closing an unsaved request. Before continuing, check the collection name, active tab, sending, ready, status and error fields. The [adapter](../../../scripts/agent/mcp.ts) exposes these commands to MCP clients. The launcher authenticates each call. Never print the token. Use the [fixture](../../../scripts/echo/echo-collection.json) for query, folder auth, body formats, scripts, errors, slow replies and binary downloads.
 
 For visual proof use native computer use. GPUI may expose only the window and menus to accessibility. Inspect screenshots and interact with the verified window. Report missing tools and unverified behavior. Logs are at the path reported by status.
 

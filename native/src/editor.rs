@@ -22,6 +22,7 @@ use std::collections::HashMap;
 #[derive(Clone, Copy)]
 pub enum EditorEvent {
     Changed,
+    TabLabel,
     Panel(&'static str),
     Send,
     Save,
@@ -382,7 +383,10 @@ impl Editor {
     ) {
         use Field::*;
         match field {
-            Name => self.request.name = value,
+            Name => {
+                self.request.name = value;
+                cx.emit(EditorEvent::TabLabel);
+            }
             Key(Table::Form, i) => self.body().form_data[i].key = value,
             Value(Table::Form, i) => self.body().form_data[i].value = value,
             Key(table, i) | Value(table, i) => {
@@ -510,6 +514,7 @@ impl Editor {
                         move |_, _, cx| {
                             let _ = weak.update(cx, |this, cx| {
                                 this.request.method = verb.into();
+                                cx.emit(EditorEvent::TabLabel);
                                 this.changed(cx);
                             });
                         },

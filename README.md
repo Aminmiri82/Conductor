@@ -26,6 +26,10 @@ pnpm agent:control snapshot
 pnpm agent:stop
 ```
 
+For a self-contained integration test run `pnpm agent:smoke`. It starts the agent and a local echo server, checks all eight fixture requests, edits and reopens a request, tests discard and cleans up.
+
+For interactive profiling, start with `pnpm agent:start --perf` instead. It uses the same isolated controls and a release build with counters. Use `pnpm agent:control perf_startup` and `pnpm agent:control perf_checkpoint` to sample it. Use `pnpm perf:run` for reproducible measurements.
+
 To send that request, run `node scripts/echo/echo-server.ts` in another terminal and use `pnpm agent:control send` before stopping. The optional [stdio MCP adapter](.mcp.json) exposes the same controls. Use `pnpm perf:list` for [performance scenarios](docs/01-architecture/01-performance.md).
 
 ## Contributing

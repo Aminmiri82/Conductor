@@ -42,6 +42,7 @@ pub struct Viewer {
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
     selection: Option<Range<usize>>,
+    brackets: Option<[usize; 2]>,
     dragging: bool,
     query: Entity<InputState>,
     finding: bool,
@@ -80,6 +81,7 @@ impl Viewer {
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             selection: None,
+            brackets: None,
             dragging: false,
             query,
             finding: false,
@@ -157,6 +159,7 @@ impl Viewer {
         self.scroll = UniformListScrollHandle::new();
         self.folds.clear();
         self.selection = None;
+        self.brackets = None;
         self.finding = false;
         self.error = None;
         self.load(cx);

@@ -161,8 +161,17 @@ impl Viewer {
             .as_ref()
             .and_then(|sel| clip(ordered(sel), &bytes))
             .map(|r| (r, background(theme.selection)));
-        let text = StyledText::new(doc.text[bytes.clone()].to_owned())
-            .with_highlights(combine_highlights(syntax, hits.chain(selected)));
+        let brackets = self
+            .brackets
+            .filter(|_| self.selection.as_ref().is_some_and(|s| s.start == s.end))
+            .into_iter()
+            .flatten()
+            .filter_map(|index| {
+                Some((clip(index..index + 1, &bytes)?, background(theme.selection)))
+            });
+        let text = StyledText::new(doc.text[bytes.clone()].to_owned()).with_highlights(
+            combine_highlights(syntax, hits.chain(selected).chain(brackets)),
+        );
         let layout = text.layout().clone();
         let drag_layout = layout.clone();
         let start = bytes.start;
@@ -206,6 +215,11 @@ impl Viewer {
                         Some(this.selection.as_ref().map_or(pos, |s| s.start)..pos)
                     } else {
                         Some(pos..pos)
+                    };
+                    this.brackets = if json && event.click_count == 1 {
+                        this.document.as_ref().and_then(|doc| doc.bracket_pair(pos))
+                    } else {
+                        None
                     };
                     this.dragging = event.click_count == 1;
                     cx.notify();

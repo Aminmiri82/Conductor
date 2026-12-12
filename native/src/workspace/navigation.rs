@@ -113,7 +113,8 @@ impl Workspace {
                 if token != this.load {
                     return;
                 }
-                if catalog.active != this.catalog.active {
+                let switched = catalog.active != this.catalog.active;
+                if switched {
                     this.folder = None;
                     this.search.update(cx, |s, cx| s.set_value("", w, cx));
                     if this.tab().is_some_and(|t| t.collection != catalog.active) {
@@ -129,10 +130,49 @@ impl Workspace {
                 this.catalog = catalog;
                 this.initial_refresh(w, cx);
                 this.filter(cx);
+                if switched {
+                    this.reveal_active(cx);
+                }
                 this.resolve(cx);
             },
         );
     }
+    pub(super) fn reveal_active(&mut self, cx: &mut Context<Self>) {
+        fn reveal(nodes: &[CollectionNode], id: &str, expanded: &mut HashSet<String>) -> bool {
+            for node in nodes {
+                match &node.kind {
+                    CollectionNodeKind::Request { request_id, .. } if request_id == id => {
+                        return true
+                    }
+                    CollectionNodeKind::Folder { children } if reveal(children, id, expanded) => {
+                        expanded.insert(node.id.clone());
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            false
+        }
+        let Some(active) = self.active else { return };
+        let id = self.tabs[active].id.clone();
+        let locate = |rows: &[Row]| {
+            rows.iter()
+                .position(|row| row.request.as_ref() == Some(&id))
+        };
+        let mut index = locate(&self.rows);
+        if index.is_none()
+            && self.search.read(cx).value().trim().is_empty()
+            && reveal(&self.catalog.tree, &id, &mut self.expanded)
+        {
+            self.filter(cx);
+            index = locate(&self.rows);
+        }
+        self.folder = index.and_then(|i| self.rows[i].parent.clone());
+        if let Some(i) = index {
+            self.scroll.scroll_to_item(i, ScrollStrategy::Nearest);
+        }
+    }
+
     pub(super) fn filter(&mut self, cx: &mut Context<Self>) {
         self.rows.clear();
         let query = self.search.read(cx).value().trim().to_lowercase();
@@ -317,7 +357,7 @@ impl Workspace {
                 if self
                     .tabs
                     .iter()
-                    .any(|t| affected.contains(&t.id) && (t.dirty || t.sending))
+                    .any(|t| affected.contains(&t.id) && (t.dirty || t.sending || t.saving))
                 {
                     self.message =
                         Some("Save or close the affected requests before deleting.".into());

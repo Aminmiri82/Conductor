@@ -80,7 +80,29 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<Value> {
+        use navigation::Panel;
+        let inspection = matches!(action, "snapshot" | "perf_startup" | "perf_checkpoint");
+        if !inspection && !matches!(self.panel, Panel::None) {
+            ensure!(
+                matches!(action, "dismiss" | "discard"),
+                "dismiss the current dialog first"
+            );
+        }
+        if !inspection && self.variables.is_some() {
+            ensure!(
+                matches!(action, "variables" | "dismiss"),
+                "close variables first"
+            );
+        }
         match action {
+            "dismiss" => self.panel(Panel::None, w, cx),
+            "discard" => {
+                ensure!(
+                    matches!(self.panel, Panel::Discard(_)),
+                    "no pending request discard"
+                );
+                self.commit_panel(w, cx);
+            }
             #[cfg(feature = "perf-harness")]
             "quit" => {
                 cx.spawn(async move |_, cx| {
@@ -94,6 +116,12 @@ impl Workspace {
             "snapshot" => {
                 let t = self.tab();
                 return Ok(json!({
+                    "dialog":match self.panel {
+                        Panel::None => None, Panel::Discard(_) => Some("discard"),
+                        Panel::Settings => Some("settings"), Panel::Quit => Some("quit"),
+                        Panel::Conflict(_) => Some("conflict"), _ => Some("other"),
+                    },
+                    "variables":self.variables.is_some(),
                     "pid":std::process::id(),"loaded":self.loaded,"collection":self.collection().map(|c|&c.name).unwrap_or(&String::new()),
                     "tabs":self.tabs.len(),"active":t.map(|t|t.editor.read(cx).name()),"dirty":t.is_some_and(|t|t.dirty),
                     "saving":t.is_some_and(|t|t.saving),"status":t.and_then(|t|t.response.as_ref()).map(|r|r.status_code),

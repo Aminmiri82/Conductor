@@ -15,8 +15,7 @@ permissions:
 
 jobs:
   size:
-    # Bundle sizes and lockfiles don't depend on the OS, and Linux runners
-    # start faster. Binary and DMG sizes are recorded per release instead.
+    # Compare release binaries on the same macOS runner. Record DMG size at release.
     #
     # Runs on each push to a PR labeled `needs perf job`, when that label is
     # added, and when perf-regression-approved is added or removed, so the

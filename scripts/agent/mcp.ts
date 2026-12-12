@@ -7,6 +7,8 @@ import { promisify } from "node:util";
 
 const actions = [
   "snapshot",
+  "perf_startup",
+  "perf_checkpoint",
   "import",
   "open",
   "new",
@@ -19,11 +21,13 @@ const actions = [
   "variables",
   "settings",
   "find",
+  "dismiss",
+  "discard",
 ];
 const tool = {
   name: "conductor",
   description:
-    "Control the isolated GPUI app started by pnpm agent:start. Import takes an absolute fixture path, open takes a request name or ID, set_url takes a URL. Poll snapshot after asynchronous actions. Only send to loopback.",
+    "Control the isolated GPUI app started by pnpm agent:start. Import takes an absolute fixture path, open takes a request name or ID, set_url takes a URL. Poll snapshot after asynchronous actions. Dismiss cancels a dialog. Discard confirms an unsaved request close. Variables toggles the variable editor. Use perf_startup and perf_checkpoint only with pnpm agent:start --perf. Only send to loopback.",
   inputSchema: {
     type: "object",
     properties: { action: { type: "string", enum: actions }, value: { type: "string" } },

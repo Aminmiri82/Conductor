@@ -78,6 +78,32 @@ impl Document {
         (line + 1..self.starts.len()).find(|&i| self.line(i).as_bytes().get(indent) == Some(&close))
     }
 
+    // Pretty JSON has delimiters at predictable boundaries. Look up a pair
+    // only on click, avoiding a second per-line index for large responses.
+    pub fn bracket_pair(&self, cursor: usize) -> Option<[usize; 2]> {
+        let line = self.line_at(cursor);
+        let source = self.line(line);
+        let value = source.trim_end_matches(',');
+        let start = self.starts[line];
+        let end = start + value.len();
+        if (value.ends_with("{}") || value.ends_with("[]")) && cursor >= end - 2 && cursor <= end {
+            return Some([end - 2, end - 1]);
+        }
+        let indent = source.len() - source.trim_start().len();
+        if value.ends_with(['{', '[']) && (end - 1..=end).contains(&cursor) {
+            let close = self.closing_line(line)?;
+            return Some([end - 1, self.starts[close] + indent]);
+        }
+        if value.trim_start().starts_with(['}', ']']) && (end - 1..=end).contains(&cursor) {
+            let open = (0..line).rev().find(|&index| {
+                let text = self.line(index);
+                text.ends_with(['{', '[']) && text.len() - text.trim_start().len() == indent
+            })?;
+            return Some([self.line_range(open).end - 1, end - 1]);
+        }
+        None
+    }
+
     pub fn rows(&self, columns: usize, folds: &Folds) -> Rows {
         if folds.is_empty() && self.widest <= columns {
             return Rows::default();
@@ -198,6 +224,18 @@ mod tests {
         assert_eq!(line, 6);
         assert_eq!(&doc.text[bytes], "  {}");
         assert_eq!(rows.row_at(&doc, doc.text.find("{}").unwrap()), 2);
+    }
+
+    #[test]
+    fn matching_from_either_side_skips_brackets_in_strings() {
+        let doc = Document::new("[\n  {\n    \"a\": [\n      \"]\"\n    ]\n  },\n  {}\n]".into());
+        let open = doc.text.find(": [").unwrap() + 2;
+        let close = doc.text.find("    ]").unwrap() + 4;
+        assert_eq!(doc.bracket_pair(open), Some([open, close]));
+        assert_eq!(doc.bracket_pair(close + 1), Some([open, close]));
+        assert_eq!(doc.bracket_pair(doc.text.find(']').unwrap()), None);
+        let empty = doc.text.find("{}").unwrap();
+        assert_eq!(doc.bracket_pair(empty), Some([empty, empty + 1]));
     }
 
     #[test]

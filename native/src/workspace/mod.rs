@@ -249,6 +249,7 @@ impl Workspace {
                     this.prefs["requestEditorTabs"][&this.tabs[i].id] = json!(panel);
                     this.persist(cx);
                 }
+                EditorEvent::TabLabel => cx.notify(),
                 EditorEvent::Changed => {
                     let t = &mut this.tabs[i];
                     t.edit += 1;
@@ -281,9 +282,13 @@ impl Workspace {
     }
     fn select(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.opening += 1;
-        if self.active != Some(i) {
-            self.preview = None;
+        if self.active == Some(i) {
+            self.reveal_active(cx);
+            self.tab_scroll.scroll_to_item(i);
+            cx.notify();
+            return;
         }
+        self.preview = None;
         self.active = Some(i);
         self.tab_scroll.scroll_to_item(i);
         self.panel = Default::default();
@@ -297,18 +302,19 @@ impl Workspace {
         if t.collection != self.catalog.active {
             self.reload(Some(t.collection.clone()), w, cx)
         } else {
+            self.reveal_active(cx);
             self.resolve(cx)
         }
         cx.notify();
     }
     fn close(&mut self, i: usize, force: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs[i].dirty && !force {
-            self.panel(navigation::Panel::Discard(self.tabs[i].id.clone()), w, cx);
+        if !force && (self.tabs[i].sending || self.tabs[i].saving) {
+            self.message = Some("Wait for the request to finish before closing it.".into());
             cx.notify();
             return;
         }
-        if self.tabs[i].sending && !force {
-            self.message = Some("Wait for the request to finish before closing it.".into());
+        if self.tabs[i].dirty && !force {
+            self.panel(navigation::Panel::Discard(self.tabs[i].id.clone()), w, cx);
             cx.notify();
             return;
         }

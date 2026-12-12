@@ -30,6 +30,7 @@ const [command, option] = process.argv.slice(2);
 // What `start` records in .agent-app/run.json to recognize its own process.
 type State = {
   pid: number;
+  profile: "debug" | "release";
   startedAt: string;
   executable: string;
   bundle: string;
@@ -207,9 +208,18 @@ async function start() {
       "Copied real data into the isolated directory. pnpm agent:stop removes it; do not pass --no-clean.",
     );
   }
+  const perf = option === "--perf";
+  const profile = perf ? "release" : "debug";
   execFileSync(
     "cargo",
-    ["build", "--locked", "--manifest-path", "native/Cargo.toml", "--features", "agent"],
+    [
+      "build",
+      "--locked",
+      "--manifest-path",
+      "native/Cargo.toml",
+      "--features",
+      ...(perf ? ["agent,perf-harness", "--release"] : ["agent"]),
+    ],
     { cwd: root, stdio: "inherit" },
   );
   const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
@@ -217,7 +227,7 @@ async function start() {
   rmSync(bundle, { recursive: true, force: true });
   mkdirSync(join(contents, "MacOS"), { recursive: true });
   mkdirSync(join(contents, "Resources"));
-  copyFileSync(join(root, "native/target/debug/conductor"), executable);
+  copyFileSync(join(root, "native/target", profile, "conductor"), executable);
   copyFileSync(join(root, "native/icons/agent/icon.icns"), join(contents, "Resources/icon.icns"));
   writeFileSync(
     join(contents, "Info.plist"),
@@ -252,6 +262,7 @@ async function start() {
   child.unref();
   const state: State = {
     pid: child.pid!,
+    profile,
     startedAt: startedAt(child.pid!),
     executable,
     bundle,
@@ -290,10 +301,12 @@ try {
     !["start", "stop", "status", "control"].includes(command) ||
     (command !== "control" &&
       option &&
-      !(command === "start" && option === "--copy-real-data") &&
+      !(command === "start" && ["--copy-real-data", "--perf"].includes(option)) &&
       !(command === "stop" && option === "--no-clean"))
   ) {
-    throw new Error("Usage: agent-app.ts start [--copy-real-data] | status | stop [--no-clean]");
+    throw new Error(
+      "Usage: agent-app.ts start [--copy-real-data | --perf] | status | stop [--no-clean] | control action [value]",
+    );
   }
   if (existsSync(stateDir) && lstatSync(stateDir).isSymbolicLink())
     throw new Error(".agent-app must not be a symlink.");

@@ -17,6 +17,8 @@ function control(...args: string[]) {
 }
 type State = {
   active?: string;
+  dialog: string | null;
+  variables: boolean;
   collection: string;
   dirty: boolean;
   ready: boolean;
@@ -102,6 +104,10 @@ try {
   await open("POST JSON");
   control("set_url", url + "/saved");
   await waitFor((s) => s.dirty);
+  control("close");
+  await waitFor((s) => s.dialog === "discard" && s.tabs === 1);
+  control("dismiss");
+  await waitFor((s) => !s.dialog && s.dirty);
   control("save");
   await waitFor((s) => !s.saving && !s.dirty);
   control("close");
@@ -111,6 +117,22 @@ try {
   assert.equal(saved.path, "/saved");
   assert.equal(saved.headers.authorization, "Bearer rotated-token");
   console.log("Passed script variable persistence and URL save/reopen");
+  control("set_url", url + "/discard");
+  await waitFor((s) => s.dirty);
+  control("close");
+  await waitFor((s) => s.dialog === "discard");
+  control("discard");
+  await waitFor((s) => !s.tabs);
+  await open("POST JSON");
+  assert.equal(JSON.parse((await send()).toString()).path, "/saved");
+  control("settings");
+  await waitFor((s) => s.dialog === "settings");
+  control("dismiss");
+  control("variables");
+  await waitFor((s) => s.variables);
+  control("variables");
+  await waitFor((s) => !s.variables);
+  console.log("Passed unsaved tab cancellation, discard, settings and variables");
 } finally {
   if (echo.pid && echo.exitCode === null) echo.kill();
   rmSync(path, { force: true });

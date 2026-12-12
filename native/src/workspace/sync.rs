@@ -204,6 +204,7 @@ impl Workspace {
             );
         }
         if vars_changed {
+            self.clear_previews(cx);
             if let Some(vars) = &self.variables {
                 vars.update(cx, |vars, cx| vars.refresh(cx));
             }
