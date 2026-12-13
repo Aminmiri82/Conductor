@@ -51,8 +51,8 @@ pub(in super::super) fn cache(
     }
     for scope in old.into_values() {
         connection.execute(
-            "DELETE FROM repository_variables WHERE scope_id=?",
-            [&scope],
+            "DELETE FROM repository_variables WHERE collection_id=? AND scope_id=?",
+            [cid, &scope],
         )?;
         connection.execute("DELETE FROM environments WHERE id=?", [&scope])?;
         changes.environments.push(scope);
@@ -159,9 +159,8 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
             check_standalone(root, file)?;
             rename(root, private_stem(file), name, None)?
         } else {
-            let paths = environment_paths(connection, cid)?;
-            let (path, bytes, _) = target.read_environment(&paths)?;
-            rename(root, environment_stem(path), name, Some(bytes))?
+            let (path, bytes, _) = target.read_environment(connection)?;
+            rename(root, environment_stem(&path), name, Some(bytes))?
         };
         if target.private_file.is_none() {
             shared_path = Some(format!("{ENVIRONMENTS}/{next}.json"));
@@ -226,9 +225,8 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
     } else if let Action::Create { name, .. } = action {
         create(root, &name, Entries::new())?
     } else {
-        let paths = environment_paths(connection, cid)?;
-        let (path, bytes, env) = target.read_environment(&paths)?;
-        let stem = environment_stem(path);
+        let (path, bytes, env) = target.read_environment(connection)?;
+        let stem = environment_stem(&path);
         let local = local_path(Some(stem));
         let (prior, overrides) = read_file(root, &local)?;
         let mut entries: Entries = env
@@ -250,8 +248,8 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
                 check_private(root, &[&local])?;
                 // Until the shared file is removed this is a recoverable override.
                 write_file(root, &local, prior.as_deref(), &overrides, &entries)?;
-                format::replace(root, path, Some(&bytes), None)?;
-                format::sync_directories(root, [path])?;
+                format::replace(root, &path, Some(&bytes), None)?;
+                format::sync_directories(root, [path.as_str()])?;
                 local
             }
             _ => return Err(input("Choose a private environment.")),

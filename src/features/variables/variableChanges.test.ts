@@ -6,6 +6,7 @@ import {
   diffVariables,
   duplicateKeys,
   requestVariableChanges,
+  overlayVariableEdits,
   requestVariableRows,
   type RequestVariableRow,
   type ScopedVariables,
@@ -207,10 +208,8 @@ it("keeps a collection edit on its original scope when a refresh exposes a globa
   };
   const [before] = requestVariableRows(["host"], stored, false);
   const pending = new Map([["host", { ...before, value: "mine" }]]);
-  const [after] = requestVariableRows(
-    ["host"],
-    { ...stored, collection: [] },
-    false,
+  const [after] = overlayVariableEdits(
+    requestVariableRows(["host"], { ...stored, collection: [] }, false),
     pending,
   );
   expect(after).toMatchObject({

@@ -257,9 +257,11 @@ fn moves_keep_request_identity_and_relink_preserves_local_values() {
         .issue
         .is_some());
     assert_eq!(read_tree(&connection, id).unwrap().len(), 2);
-    let collections = relocate(&mut connection, id, &moved).unwrap();
+    let collections = relocate(&mut connection, id, &moved)
+        .unwrap()
+        .collections
+        .unwrap();
     assert!(collections[0].repository.as_ref().unwrap().issue.is_none());
-    refresh_all(&mut connection).unwrap();
     let value: String = connection
         .query_row(
             "SELECT value FROM repository_variables WHERE collection_id = ? AND scope_id = collection_id",
@@ -790,7 +792,10 @@ fn refresh_and_relink_keep_the_destination_after_an_interrupted_move() {
 
     let renamed = scratch.0.join("renamed");
     fs::rename(&root, &renamed).unwrap();
-    let collections = relocate(&mut connection, &link.collection_id, &renamed).unwrap();
+    let collections = relocate(&mut connection, &link.collection_id, &renamed)
+        .unwrap()
+        .collections
+        .unwrap();
     refresh_all(&mut connection).unwrap();
     let issue = collections[0]
         .repository
@@ -896,7 +901,7 @@ fn placeholder_names_rekey_on_first_rename_and_moves_suffix_collisions() {
     })
     .unwrap();
     add(&mut connection, id, "Ping", Some(folder.clone()));
-    mutate(&mut connection, id, |connection| {
+    rename(&mut connection, id, Some(&folder), "Health", |connection| {
         connection.execute(
             "UPDATE collection_nodes SET name = 'Health' WHERE id = ?",
             [&folder],
@@ -1408,6 +1413,13 @@ fn local_stems_keep_other_files_byte_stable_during_variable_edits() {
     .unwrap()
     .unwrap();
     values::set_script_values(&connection, &[(target, "token", "edited")]).unwrap();
+    format::FILE_READS.set(0);
+    let delta = refresh_all(&mut connection).unwrap();
+    assert_eq!(format::FILE_READS.get(), 0);
+    assert_eq!(
+        delta.changed_variable_collection_ids,
+        std::slice::from_ref(&link.collection_id)
+    );
     assert_eq!(private_token(&connection, &id).as_deref(), Some("edited"));
     assert_eq!(
         private_token(&connection, &link.collection_id).as_deref(),
@@ -1616,7 +1628,7 @@ fn a_private_refresh_during_send_does_not_hide_a_collection_rename_from_the_side
     fs::write(data.join(values::LOCAL), br#"{"token":"test-fixture"}"#).unwrap();
 
     refresh_private_for_send(&mut connection, &linked.collection_id, None).unwrap();
-    let refresh = refresh_workspace(&mut connection, &linked.collections).unwrap();
+    let refresh = refresh_one(&mut connection, &linked.collection_id, None, false).unwrap();
 
     assert_eq!(refresh.collections.unwrap()[0].name, "Renamed collection");
 }
@@ -2066,4 +2078,134 @@ fn repository_transition_private_edit_delivers_latest_external_request_revision(
         refresh.changed_requests[0].revision,
         cache::revision(&db, &other.id).unwrap()
     );
+}
+
+#[test]
+fn targeted_refresh_leaves_other_checkouts_and_their_pending_drafts_alone() {
+    let mut db = test_connection();
+    let roots = [Scratch::new(), Scratch::new()];
+    let ids = roots.each_ref().map(|root| {
+        let id = connect(&mut db, &root.0, true, None).unwrap().collection_id;
+        let req = add(&mut db, &id, "Draft", None);
+        hand_edit(
+            &root.0.join(".conductor/requests/root.json"),
+            &req.id,
+            "/other",
+        );
+        fs::write(
+            root.0.join(".conductor").join(values::LOCAL),
+            br#"{"token":"new"}"#,
+        )
+        .unwrap();
+        refresh_private_for_send(&mut db, &id, None).unwrap();
+        (id, req.id)
+    });
+    fs::write(
+        roots[1].0.join(".conductor").join(values::LOCAL),
+        br#"{"token":"later"}"#,
+    )
+    .unwrap();
+    let first = refresh_one(&mut db, &ids[0].0, None, false).unwrap();
+    assert_eq!(first.changed_requests.len(), 1);
+    assert_eq!(first.changed_requests[0].request_id, ids[0].1);
+    assert_eq!(private_token(&db, &ids[1].0).as_deref(), Some("new"));
+    let other = refresh_all(&mut db).unwrap();
+    assert_eq!(other.changed_requests.len(), 1);
+    assert_eq!(other.changed_requests[0].request_id, ids[1].1);
+    assert_eq!(private_token(&db, &ids[1].0).as_deref(), Some("later"));
+}
+
+#[test]
+fn relink_returns_draft_changes_once_and_rejects_an_unrelated_checkout() {
+    let mut db = test_connection();
+    let root = Scratch::new();
+    let moved = root.0.join("moved");
+    let original = root.0.join("original");
+    fs::create_dir(&original).unwrap();
+    let id = connect(&mut db, &original, true, None)
+        .unwrap()
+        .collection_id;
+    let req = add(&mut db, &id, "Draft", None);
+    let unrelated = Scratch::new();
+    connect(&mut test_connection(), &unrelated.0, true, None).unwrap();
+    assert!(relocate(&mut db, &id, &unrelated.0).is_err());
+    assert_eq!(
+        Path::new(&read_link(&db, &id).unwrap().unwrap().root),
+        original
+    );
+    fs::rename(original, &moved).unwrap();
+    hand_edit(
+        &moved.join(".conductor/requests/root.json"),
+        &req.id,
+        "/external",
+    );
+    let delta = relocate(&mut db, &id, &moved).unwrap();
+    assert_eq!(delta.changed_requests[0].request_id, req.id);
+    format::FILE_READS.set(0);
+    assert!(refresh_all(&mut db).unwrap().changed_requests.is_empty());
+    assert_eq!(format::FILE_READS.get(), 0);
+}
+
+#[test]
+fn established_renames_only_edit_the_manifest_and_reject_stale_bytes() {
+    let root = Scratch::new();
+    let mut db = test_connection();
+    let id = connect(&mut db, &root.0, true, None).unwrap().collection_id;
+    let folder = add_users_folder(&mut db, &id);
+    add(&mut db, &id, "Get", Some(folder.clone()));
+    let file = root.0.join(".conductor/requests/users.json");
+    let before = fs::read(&file).unwrap();
+    rename(&mut db, &id, Some(&folder), "People", |db| {
+        db.execute(
+            "UPDATE collection_nodes SET name='People' WHERE id=?",
+            [&folder],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let change = |db: &mut Connection, name: &str| {
+        rename(db, &id, None, name, |db| {
+            super::super::update_collection_name(db, &id, name)
+        })
+    };
+    change(&mut db, "Team").unwrap();
+    assert_eq!(fs::read(file).unwrap(), before);
+    let path = root.0.join(".conductor").join(MANIFEST);
+    let mut bytes = fs::read(&path).unwrap();
+    let manifest = format::parse_manifest(&bytes).unwrap();
+    assert_eq!(manifest.folders[0].name, "People");
+    assert_eq!(manifest.name, "Team");
+    bytes.push(b' ');
+    fs::write(&path, &bytes).unwrap();
+    assert!(change(&mut db, "Stale").is_err());
+    assert_eq!(read_collections(&db).unwrap()[0].name, "Team");
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn targeted_refresh_clears_the_cached_badge_after_a_rename() {
+    let root = Scratch::new();
+    let mut db = test_connection();
+    let id = connect(&mut db, &root.0, true, None).unwrap().collection_id;
+    let req = add(&mut db, &id, "Draft", None);
+    hand_edit(
+        &root.0.join(".conductor/requests/root.json"),
+        &req.id,
+        "/changed",
+    );
+    rename(&mut db, &id, None, "Renamed", |db| {
+        super::super::update_collection_name(db, &id, "Renamed")
+    })
+    .unwrap();
+    let before = read_collections(&db).unwrap().remove(0).repository.unwrap();
+    assert!(before.using_cache);
+    let delta = refresh_one(&mut db, &id, before.issue.as_deref(), before.using_cache).unwrap();
+    assert!(
+        !delta.collections.unwrap()[0]
+            .repository
+            .as_ref()
+            .unwrap()
+            .using_cache
+    );
+    assert_eq!(delta.changed_requests[0].request_id, req.id);
 }

@@ -37,6 +37,7 @@ export const api = {
   openRepository: commands.openRepository,
   previewRepositoryPublish: commands.previewRepositoryPublish,
   relinkRepository: commands.relinkRepository,
+  refreshRepository: commands.refreshRepository,
   refreshRepositories: commands.refreshRepositories,
   saveRepositoryRequestAsNew: commands.saveRepositoryRequestAsNew,
   deleteCollection: commands.deleteCollection,
@@ -72,6 +73,7 @@ export const api = {
     commands.sendRequest({ request, environmentId }),
   previewVariableShare: commands.previewVariableShare,
   saveSharedVariable: commands.saveSharedVariable,
+  requestVariables: commands.requestVariables,
   listVariables: commands.listVariables,
   applyVariableChanges: commands.applyVariableChanges,
 };

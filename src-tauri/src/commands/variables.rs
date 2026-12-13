@@ -335,8 +335,8 @@ pub(crate) fn delete_environment_files(
         )?;
         if archived > 0 {
             connection.execute(
-                "DELETE FROM repository_variables WHERE scope_id=?",
-                [&environment_id],
+                "DELETE FROM repository_variables WHERE collection_id=? AND scope_id=?",
+                [&collection_id, &environment_id],
             )?;
         } else {
             connection.execute(
@@ -428,24 +428,88 @@ pub fn list_variables(
         .with_read_connection(|connection| read_variables(connection, &target))?)
 }
 
+#[derive(serde::Serialize, specta::Type)]
+pub struct ScopedVariables {
+    global: Vec<VariableEntry>,
+    collection: Vec<VariableEntry>,
+    environment: Vec<VariableEntry>,
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn request_variables(
+    collection_id: String,
+    environment_id: Option<String>,
+    keys: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<ScopedVariables, CommandError> {
+    Ok(state.database.with_read_connection(|db| {
+        read_request_variables(db, collection_id, environment_id, &keys)
+    })?)
+}
+
+fn read_request_variables(
+    db: &Connection,
+    collection_id: String,
+    environment_id: Option<String>,
+    keys: &[String],
+) -> Result<ScopedVariables, StorageError> {
+    let keys = serde_json::to_string(keys)?;
+    let tx = db.unchecked_transaction()?;
+    let load = |target| read_selected_variables(&tx, &target, Some(&keys));
+    let rows = ScopedVariables {
+        global: load(VariableTarget::Global)?,
+        collection: load(VariableTarget::Collection { collection_id })?,
+        environment: match environment_id {
+            Some(environment_id) => load(VariableTarget::Environment { environment_id })?,
+            None => Vec::new(),
+        },
+    };
+    tx.commit()?;
+    Ok(rows)
+}
+
 pub(crate) fn read_variables(
     connection: &Connection,
     target: &VariableTarget,
 ) -> Result<Vec<VariableEntry>, StorageError> {
+    read_selected_variables(connection, target, None)
+}
+
+fn read_selected_variables(
+    connection: &Connection,
+    target: &VariableTarget,
+    keys: Option<&str>,
+) -> Result<Vec<VariableEntry>, StorageError> {
     if let Some(target) = values::target(connection, target)? {
-        return values::list(connection, &target);
+        return values::list(connection, &target, keys);
     }
-    let (scope, collection_id, environment_id) = target.columns();
-    let mut statement = connection.prepare_cached(
-        "SELECT key, current_value, enabled, sensitive
-         FROM variables
-         WHERE scope = ?1 AND collection_id IS ?2 AND environment_id IS ?3
-           AND NOT EXISTS (
-               SELECT 1 FROM environments WHERE id = ?3 AND archived = 1
-           )
-         ORDER BY key",
-    )?;
-    let rows = statement.query_map(params![scope, collection_id, environment_id], |row| {
+    // Literal scopes let SQLite use the partial unique indexes. For globals
+    // it otherwise prefers scanning the context index for every global key.
+    let (source, id) = match target {
+        VariableTarget::Global => (
+            "variables INDEXED BY ux_variables_global_key WHERE scope='global' AND ?1 IS NULL",
+            None,
+        ),
+        VariableTarget::Collection { collection_id } => (
+            "variables WHERE scope='collection' AND collection_id=?1",
+            Some(collection_id),
+        ),
+        VariableTarget::Environment { environment_id } => (
+            "variables WHERE scope='environment' AND environment_id=?1
+             AND NOT EXISTS (SELECT 1 FROM environments WHERE id=?1 AND archived=1)",
+            Some(environment_id),
+        ),
+    };
+    let filter = if keys.is_some() {
+        " AND key IN (SELECT value FROM json_each(?2))"
+    } else {
+        ""
+    };
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT key,current_value,enabled,sensitive FROM {source}{filter} ORDER BY key"
+    ))?;
+    let read = |row: &rusqlite::Row<'_>| {
         Ok(VariableEntry {
             key: row.get(0)?,
             value: row.get(1)?,
@@ -455,7 +519,11 @@ pub(crate) fn read_variables(
             presentation: None,
             required_secret: None,
         })
-    })?;
+    };
+    let rows = match keys {
+        Some(keys) => statement.query_map(params![id, keys], read)?,
+        None => statement.query_map([id], read)?,
+    };
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(StorageError::from)
 }
@@ -1010,6 +1078,34 @@ mod tests {
 
     fn pair(key: &str, value: &str) -> (String, String) {
         (key.to_string(), value.to_string())
+    }
+
+    #[test]
+    fn request_editor_keeps_shadowed_rows_and_filters_unreferenced_keys() {
+        let mut db = connection_with_targets();
+        let changes = [
+            VariableTarget::Global,
+            collection_target(),
+            environment_target(),
+        ]
+        .map(|target| VariableChange {
+            baseline: None,
+            target,
+            upserts: vec![entry("host", "test"), entry("unused", "omit")],
+            deletes: vec![],
+        });
+        apply_changes(&mut db, &changes, "now").unwrap();
+        let rows = read_request_variables(
+            &db,
+            "col".into(),
+            Some("env".into()),
+            &["host".into(), "missing".into()],
+        )
+        .unwrap();
+        for scope in [rows.global, rows.collection, rows.environment] {
+            assert_eq!(scope.len(), 1);
+            assert_eq!(scope[0].key, "host");
+        }
     }
 
     #[test]

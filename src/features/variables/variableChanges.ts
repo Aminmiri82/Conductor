@@ -1,3 +1,4 @@
+import type { ScopedVariables } from "@/bindings";
 import type {
   VariableChange,
   VariableEntry,
@@ -62,7 +63,7 @@ export function diffVariables(
   };
 }
 
-export type ScopedVariables = Record<VariableScope, VariableEntry[]>;
+export type { ScopedVariables };
 
 /**
  * One row per name a request references: the stored variable that wins
@@ -73,7 +74,6 @@ export function requestVariableRows(
   keys: readonly string[],
   stored: ScopedVariables,
   hasEnvironment: boolean,
-  pending?: ReadonlyMap<string, RequestVariableRow>,
 ): RequestVariableRow[] {
   const byKey = (variables: VariableEntry[]) =>
     new Map(variables.map((variable) => [variable.key, variable]));
@@ -82,8 +82,6 @@ export function requestVariableRows(
   const global = byKey(stored.global);
 
   return keys.map((key) => {
-    const edited = pending?.get(key);
-    if (edited) return edited;
     const variable =
       environment.get(key) ?? collection.get(key) ?? global.get(key);
     const scope = environment.has(key)
@@ -192,4 +190,11 @@ export function reviewedEnvironmentValues(
   return Object.fromEntries(
     [...selected].map(([key, row]) => [key, row.value]),
   );
+}
+
+export function overlayVariableEdits(
+  rows: RequestVariableRow[],
+  edits: ReadonlyMap<string, RequestVariableRow>,
+) {
+  return edits.size ? rows.map((row) => edits.get(row.key) ?? row) : rows;
 }

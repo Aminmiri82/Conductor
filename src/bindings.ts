@@ -60,13 +60,15 @@ export const commands = {
 	previewRepositoryPublish: (sourceCollectionId: string) => __TAURI_INVOKE<RepositoryPublishScope[]>("preview_repository_publish", { sourceCollectionId }),
 	previewVariableShare: (target: VariableTarget, key: string) => __TAURI_INVOKE<SharePreview>("preview_variable_share", { target, key }),
 	refreshRepositories: (linkedCollections: CollectionSummary[]) => __TAURI_INVOKE<RepositoryRefresh>("refresh_repositories", { linkedCollections }),
-	relinkRepository: (collectionId: string, root: string) => __TAURI_INVOKE<CollectionSummary[]>("relink_repository", { collectionId, root }),
+	refreshRepository: (collectionId: string, previousIssue: string | null, previouslyCached: boolean) => __TAURI_INVOKE<RepositoryRefresh>("refresh_repository", { collectionId, previousIssue, previouslyCached }),
+	relinkRepository: (collectionId: string, root: string) => __TAURI_INVOKE<RepositoryRefresh>("relink_repository", { collectionId, root }),
 	unlinkRepository: (collectionId: string, deleteFromRoot: string | null) => __TAURI_INVOKE<[ImportedCollection, string | null]>("unlink_repository", { collectionId, deleteFromRoot }),
 	saveRepositoryRequestAsNew: (request: RequestDetail) => __TAURI_INVOKE<CreateRequestResult>("save_repository_request_as_new", { request }),
 	listCollectionStats: () => __TAURI_INVOKE<CollectionStats[]>("list_collection_stats"),
 	listCollections: () => __TAURI_INVOKE<CollectionSummary[]>("list_collections"),
 	listEnvironments: () => __TAURI_INVOKE<EnvironmentSummary[]>("list_environments"),
 	listVariables: (target: VariableTarget) => __TAURI_INVOKE<VariableEntry[]>("list_variables", { target }),
+	requestVariables: (collectionId: string, environmentId: string | null, keys: string[]) => __TAURI_INVOKE<ScopedVariables>("request_variables", { collectionId, environmentId, keys }),
 	/**  `None` when the user cancels the dialog. */
 	pickAndImportPostmanCollection: () => __TAURI_INVOKE<ImportedCollection | null>("pick_and_import_postman_collection"),
 	renameCollection: (collectionId: string, name: string) => __TAURI_INVOKE<CollectionSummary[]>("rename_collection", { collectionId, name }),
@@ -408,6 +410,12 @@ export type SaveRequestResult = { status: "saved"; revision: string | null; refr
 export type SaveResponseBodyInput = {
 	historyId: string,
 	path: string,
+};
+
+export type ScopedVariables = {
+	global: VariableEntry[],
+	collection: VariableEntry[],
+	environment: VariableEntry[],
 };
 
 export type SendRequestInput = {

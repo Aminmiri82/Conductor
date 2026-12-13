@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { api } from "@/lib/tauri";
 import type { VariableChange } from "@/features/types";
 import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
@@ -10,17 +10,25 @@ export function useSaveVariables() {
   const [status, setStatus] = useState<SaveStatus>("idle");
   const [error, setError] = useState<string>();
 
+  const lastFailure = useRef<string | undefined>(undefined);
   const save = useCallback(async (changes: VariableChange[]) => {
     const store = useWorkspaceStore.getState();
     setStatus("saving");
     setError(undefined);
     try {
       const needsReload = await api.applyVariableChanges(changes);
+      if (
+        lastFailure.current &&
+        useWorkspaceStore.getState().error === lastFailure.current
+      )
+        store.clearError();
+      lastFailure.current = undefined;
       await store.resolveActiveRequest();
       setStatus("saved");
       return { needsReload };
     } catch (error) {
-      setError(String(error));
+      lastFailure.current = String(error);
+      setError(lastFailure.current);
       store.setError(error);
       setStatus("failed");
       return false;

@@ -14,7 +14,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/tauri";
-import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
+import {
+  refreshAfterAction,
+  useWorkspaceStore,
+} from "@/features/workspace/workspaceStore";
 import { requireVariableSave } from "@/features/variables/autosave";
 import { reviewedEnvironmentValues } from "@/features/variables/variableChanges";
 import { useVariableMasks } from "@/features/variables/variableMasks";
@@ -64,7 +67,7 @@ export function EnvironmentDialog({
       const label = name.trim();
       let id: string;
       if (sharing) {
-        id = await changePrivateEnvironment({
+        id = await changePrivateEnvironment(collectionId, {
           kind: "share",
           environmentId: mode.source.id,
           name: mode.source.name,
@@ -73,7 +76,7 @@ export function EnvironmentDialog({
         });
       } else if (copying) {
         id = local
-          ? await changePrivateEnvironment({
+          ? await changePrivateEnvironment(collectionId, {
               kind: "copy",
               environmentId: mode.source.id,
               name: label,
@@ -81,13 +84,15 @@ export function EnvironmentDialog({
           : await api.duplicateEnvironment(mode.source.id, label);
       } else {
         id = local
-          ? await changePrivateEnvironment({
+          ? await changePrivateEnvironment(collectionId, {
               kind: "create",
               collectionId,
               name: label,
             })
           : await api.createEnvironment(collectionId, label);
       }
+      if (!local && !sharing)
+        await useWorkspaceStore.getState().loadEnvironments();
       await onSaved(id);
       onClose();
     } catch (e) {
@@ -261,11 +266,12 @@ export function EnvironmentDialog({
 // A file operation can partially complete before an error. Process queued
 // changes in either case so the UI shows what actually reached disk.
 export async function changePrivateEnvironment(
+  collectionId: string,
   action: PrivateEnvironmentAction,
 ) {
   try {
     return await api.privateEnvironment(action);
   } finally {
-    await useWorkspaceStore.getState().refreshRepositories();
+    await refreshAfterAction(collectionId, true);
   }
 }

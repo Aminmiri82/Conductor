@@ -935,14 +935,19 @@ pub(crate) fn target(
 pub(crate) fn list(
     connection: &Connection,
     target: &Target,
+    keys: Option<&str>,
 ) -> Result<Vec<VariableEntry>, StorageError> {
-    let mut statement = connection.prepare_cached(
+    let filter = if keys.is_some() {
+        " AND key IN (SELECT value FROM json_each(?3))"
+    } else {
+        ""
+    };
+    let mut statement=connection.prepare_cached(&format!(
         "SELECT key, value, enabled, sensitive, local, shared_value IS NOT NULL, required_secret OR local_required, required_secret
          FROM repository_variables WHERE collection_id = ?1 AND scope_id = ?2
            AND NOT EXISTS (SELECT 1 FROM environments WHERE id = ?2 AND archived)
-         ORDER BY key",
-    )?;
-    let rows = statement.query_map(params![target.collection_id, target.scope_id], |row| {
+           {filter} ORDER BY key"))?;
+    let read = |row: &rusqlite::Row<'_>| {
         let value = row.get::<_, Option<String>>(1)?.unwrap_or_default();
         let enabled: bool = row.get(2)?;
         let has_shared: bool = row.get(5)?;
@@ -964,7 +969,13 @@ pub(crate) fn list(
             presentation: Some(presentation),
             required_secret: Some(required),
         })
-    })?;
+    };
+    let rows = match keys {
+        Some(keys) => {
+            statement.query_map(params![target.collection_id, target.scope_id, keys], read)?
+        }
+        None => statement.query_map(params![target.collection_id, target.scope_id], read)?,
+    };
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -999,28 +1010,32 @@ fn display(
 }
 
 impl Target {
-    fn environment_key<'a>(
-        &self,
-        paths: &'a BTreeMap<String, String>,
-    ) -> Result<Option<&'a str>, StorageError> {
+    fn local_override(&self, connection: &Connection) -> Result<String, StorageError> {
         if self.scope_id == self.collection_id {
-            return Ok(None);
+            return Ok(LOCAL.into());
         }
-        let (path, _, _) = self.read_environment(paths)?;
-        Ok(Some(environment_stem(path)))
+        let (path, _, _) = self.read_environment(connection)?;
+        Ok(local_path(Some(environment_stem(&path))))
     }
 
-    fn read_environment<'a>(
+    fn read_environment(
         &self,
-        paths: &'a BTreeMap<String, String>,
-    ) -> Result<(&'a str, Vec<u8>, Shared), StorageError> {
+        connection: &Connection,
+    ) -> Result<(String, Vec<u8>, Shared), StorageError> {
         let stale = || {
             input("The environment file changed. Refresh the repository before editing its variables.")
         };
-        let path = paths.get(&self.scope_id).ok_or_else(stale)?;
-        let bytes = format::read(&self.root, path)?.ok_or_else(stale)?;
+        let path: String = connection
+            .prepare_cached(
+                "SELECT path FROM repository_files
+                 WHERE kind='environment' AND entity_id=? AND collection_id=?",
+            )?
+            .query_row(params![self.scope_id, self.collection_id], |row| row.get(0))
+            .optional()?
+            .ok_or_else(stale)?;
+        let bytes = format::read(&self.root, &path)?.ok_or_else(stale)?;
         let environment =
-            format::parse_variables(&bytes).map_err(|error| format::at_path(path, error))?;
+            format::parse_variables(&bytes).map_err(|error| format::at_path(&path, error))?;
         Ok((path, bytes, environment))
     }
 }
@@ -1042,9 +1057,7 @@ fn shared_file(
         };
         return Ok((COLLECTION.into(), bytes, shared));
     }
-    let paths = environment_paths(connection, &target.collection_id)?;
-    let (path, bytes, environment) = target.read_environment(&paths)?;
-    Ok((path.into(), bytes, environment))
+    target.read_environment(connection)
 }
 
 pub(crate) fn read_shared(
@@ -1221,15 +1234,58 @@ pub(crate) fn edit_shared(
     Ok(())
 }
 
-fn environment_paths(
-    connection: &Connection,
-    collection_id: &str,
-) -> Result<BTreeMap<String, String>, StorageError> {
-    let mut statement = connection.prepare_cached(
-        "SELECT entity_id, path FROM repository_files WHERE collection_id = ? AND kind = 'environment'",
+fn advance_local_watch(
+    db: &Connection,
+    target: &Target,
+    path: &str,
+    prior: Option<(u64, u64)>,
+    entries: &Entries,
+) -> Result<(), StorageError> {
+    let Some(mut watch) = super::read_link(db, &target.collection_id)?
+        .filter(|link| link.issue.is_none())
+        .and_then(|link| link.watch)
+    else {
+        return Ok(());
+    };
+    let previous = if path == LOCAL {
+        watch.local
+    } else {
+        watch.private.get(path).copied()
+    };
+    if !watch.issues.is_empty() || previous != prior.map(|(stamp, _)| stamp) {
+        return Ok(());
+    }
+    let root = &target.root;
+    let stamp = super::file_stamp(root, path)?;
+    let Ok((bytes, actual)) = read_file(root, path) else {
+        return Ok(());
+    };
+    let deleted = entries.is_empty() && target.private_file.is_none();
+    if bytes.is_none() != deleted || actual != *entries || super::file_stamp(root, path)? != stamp {
+        return Ok(());
+    }
+    let Some(remaining) = watch
+        .local_bytes
+        .checked_sub(prior.map_or(0, |(_, len)| len))
+    else {
+        return Ok(());
+    };
+    watch.local_bytes = remaining + bytes.map_or(0, |b| b.len() as u64);
+    if watch.local_bytes > format::MAX_FILE_BYTES {
+        return Ok(());
+    }
+    if path == LOCAL {
+        watch.local = stamp
+    } else if let Some(value) = stamp {
+        watch.private.insert(path.into(), value);
+    } else {
+        watch.private.remove(path);
+    }
+    db.execute(
+        "UPDATE repository_links SET watch_stamp=? WHERE collection_id=?",
+        params![serde_json::to_string(&watch)?, target.collection_id],
     )?;
-    let rows = statement.query_map([collection_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    Ok(())
 }
 
 fn update(
@@ -1243,12 +1299,10 @@ fn update(
     let path = if let Some(file) = &target.private_file {
         private::check_standalone(&target.root, file)?;
         file.clone()
-    } else if target.collection_id == target.scope_id {
-        LOCAL.into()
     } else {
-        let paths = environment_paths(connection, &target.collection_id)?;
-        local_path(target.environment_key(&paths)?)
+        target.local_override(connection)?
     };
+    let prior = super::file_metadata(&target.root, &path)?;
     let (bytes, before) = read_file(&target.root, &path)?;
     if bytes.is_none() && target.private_file.is_some() {
         return Err(input("Private environment no longer exists."));
@@ -1262,13 +1316,15 @@ fn update(
             write_file
         } else {
             if entries.is_empty() && path != LOCAL {
-                target.read_environment(&environment_paths(connection, &target.collection_id)?)?;
+                // An external editor can remove the public file while we hold
+                // the app lock. Do not delete a now-standalone environment.
+                target.read_environment(connection)?;
             }
             write_override
         };
         write(&target.root, &path, bytes.as_deref(), &before, &entries)?;
     }
-    cache_scope(
+    let changed = cache_scope(
         connection,
         &target.collection_id,
         &target.scope_id,
@@ -1276,7 +1332,26 @@ fn update(
         &shared.secrets,
         Some(&entries),
         edit,
-    )
+    )?;
+    if entries != before && shared.secrets.iter().all(|key| entries.contains_key(key)) {
+        advance_local_watch(connection, target, &path, prior, &entries)?;
+    }
+    if changed && edit.is_none() {
+        let mut pending = super::Changes {
+            variables: true,
+            ..Default::default()
+        };
+        if let Some(older) =
+            super::read_link(connection, &target.collection_id)?.and_then(|link| link.pending)
+        {
+            pending.include_pending(&older)?;
+        }
+        connection.execute(
+            "UPDATE repository_links SET pending_changes=? WHERE collection_id=?",
+            params![serde_json::to_string(&pending)?, target.collection_id],
+        )?;
+    }
+    Ok(changed)
 }
 
 pub(crate) fn edit(
@@ -1410,9 +1485,7 @@ pub(crate) fn stage_environment_copy(
     source: &Target,
     destination: &str,
 ) -> Result<(), StorageError> {
-    let paths = environment_paths(connection, &source.collection_id)?;
-    let stem = source.environment_key(&paths)?;
-    let (_, local) = read_file(&source.root, &local_path(stem))?;
+    let (_, local) = read_file(&source.root, &source.local_override(connection)?)?;
     let shared = projection(connection, &source.collection_id, &source.scope_id)?;
     cache_scope(
         connection,

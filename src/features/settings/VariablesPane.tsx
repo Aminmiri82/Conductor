@@ -76,6 +76,7 @@ import {
 } from "@/features/variables/VariableActions";
 import { VariableOrigin } from "@/features/variables/VariableOrigin";
 import {
+  refreshAfterAction,
   useActiveEnvironment,
   useWorkspaceStore,
 } from "@/features/workspace/workspaceStore";
@@ -519,9 +520,9 @@ export function VariablesPane({
           keepMaskedValues(environmentId, renamedId, rows);
         }
       } finally {
-        if (linked) await useWorkspaceStore.getState().refreshRepositories();
+        if (linked) await refreshAfterAction(selectedCollectionId, true);
       }
-      await loadEnvironments();
+      if (!linked) await loadEnvironments();
       if (renamedId !== environmentId) {
         if (selectedEnvironmentId === environmentId)
           chooseEnvironment(renamedId);
@@ -553,7 +554,6 @@ export function VariablesPane({
   }
 
   async function showEnvironment(id: string, replace = false) {
-    await loadEnvironments();
     chooseEnvironment(id);
     if (replace && activeEnvironmentId === selectedEnvironmentId)
       await selectEnvironment(selectedCollectionId, id);
@@ -571,7 +571,7 @@ export function VariablesPane({
       )
         return;
       await requireVariableSave(flush);
-      const id = await changePrivateEnvironment({
+      const id = await changePrivateEnvironment(selectedCollectionId, {
         kind: "move",
         environmentId: selectedEnvironment.id,
       });
@@ -632,9 +632,9 @@ export function VariablesPane({
       try {
         await api.deleteEnvironment(deletedId);
       } finally {
-        if (linked) await useWorkspaceStore.getState().refreshRepositories();
+        if (linked) await refreshAfterAction(selectedCollectionId, true);
       }
-      await loadEnvironments();
+      if (!linked) await loadEnvironments();
       // Deleting the active environment leaves the collection with none
       // active rather than activating another one.
       if (deletedId === activeEnvironmentId) {
