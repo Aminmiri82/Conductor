@@ -61,12 +61,6 @@ export async function applyRepositoryRefresh({
     if (get().activeCollectionId !== collectionId) return false;
     // If both reads raced local edits, use the next refresh to catch up.
     pendingTree = tree ? undefined : collectionId;
-  } else if (
-    !variablesChanged &&
-    !selectedEnvironmentChanged &&
-    !(environmentId && changedEnvironmentIds.includes(environmentId))
-  ) {
-    return false;
   }
 
   const current = get();
@@ -75,6 +69,19 @@ export async function applyRepositoryRefresh({
     changedRequests,
     (requestId) => getDraft(requestId)?.repositoryRevision,
   );
+  // An external URL or body edit affects open drafts even when every
+  // sidebar label and position stayed the same.
+  if (
+    !tree &&
+    !treeChanged &&
+    tabs === current.tabs &&
+    !invalidate.length &&
+    !variablesChanged &&
+    !selectedEnvironmentChanged &&
+    !(environmentId && changedEnvironmentIds.includes(environmentId))
+  ) {
+    return false;
+  }
   useDraftStore.getState().removeMany(invalidate);
   useResponseStore.getState().removeMany(closed);
   set({ tabs, ...(tree ? { tree } : {}) });

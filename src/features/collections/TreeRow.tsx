@@ -19,6 +19,12 @@ import type { DropIntent, DropTarget } from "./tree";
 
 export const TREE_ROW_HEIGHT = 28;
 
+const revealLabel = navigator.userAgent.includes("Macintosh")
+  ? "Reveal in Finder"
+  : navigator.userAgent.includes("Windows")
+    ? "Show in Explorer"
+    : "Show in file manager";
+
 type TreeRowProps = {
   node: CollectionNode;
   depth: number;
@@ -42,6 +48,10 @@ type TreeRowProps = {
   onCreateRequest: (parentId: string | null, position: number) => Promise<void>;
   onCreateFolder: (parentId: string | null, position: number) => Promise<void>;
   onDuplicateRequest: (requestId: string) => Promise<void>;
+  onRequestFile?: (
+    requestId: string,
+    action: "copy" | "reveal",
+  ) => Promise<void>;
   onDeleteNode: (node: CollectionNode) => Promise<void>;
   onBeginDrag: (node: CollectionNode) => void;
   onEndDrag: () => void;
@@ -79,6 +89,7 @@ export const TreeRow = memo(function TreeRow({
   onCreateRequest,
   onCreateFolder,
   onDuplicateRequest,
+  onRequestFile,
   onDeleteNode,
   onBeginDrag,
   onEndDrag,
@@ -274,6 +285,23 @@ export const TreeRow = memo(function TreeRow({
               >
                 Duplicate request
               </ContextMenuItem>
+              {onRequestFile && (
+                <>
+                  <ContextMenuSeparator />
+                  <ContextMenuItem
+                    onSelect={() =>
+                      void onRequestFile(node.requestId, "reveal")
+                    }
+                  >
+                    {revealLabel}
+                  </ContextMenuItem>
+                  <ContextMenuItem
+                    onSelect={() => void onRequestFile(node.requestId, "copy")}
+                  >
+                    Copy file path
+                  </ContextMenuItem>
+                </>
+              )}
               <ContextMenuSeparator />
               <ContextMenuItem
                 variant="destructive"

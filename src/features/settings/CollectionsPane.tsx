@@ -437,7 +437,7 @@ function CollectionDetail({
         const root = await open({
           directory: true,
           multiple: false,
-          title: "Link collection to repository",
+          title: "Link collection to folder",
         });
         if (!root) return;
         const existing = await api.inspectRepository(root);
@@ -592,7 +592,7 @@ function CollectionDetail({
       <section aria-label="Storage" className="border-t py-4 text-xs">
         {repository && (
           <>
-            <h3 className="text-sm font-medium">Repository</h3>
+            <h3 className="text-sm font-medium">Linked folder</h3>
             <p className="mt-1 select-text wrap-anywhere text-[var(--app-dim)]">
               {repository.root}
             </p>
@@ -630,7 +630,7 @@ function CollectionDetail({
                     const root = await open({
                       directory: true,
                       multiple: false,
-                      title: "Locate repository folder",
+                      title: "Locate linked folder",
                     });
                     if (root)
                       await useWorkspaceStore
@@ -658,7 +658,7 @@ function CollectionDetail({
               } else void changeLink();
             }}
           >
-            {repository ? "Unlink…" : "Link to repository…"}
+            {repository ? "Unlink…" : "Link to folder…"}
           </Button>
         </div>
       </section>
@@ -692,7 +692,7 @@ function CollectionDetail({
           <DialogContent>
             <DialogHeader>
               <DialogTitle>
-                Use “{incoming.name}” from the repository?
+                Use “{incoming.name}” from the linked folder?
               </DialogTitle>
               <DialogDescription>
                 This replaces “{collection.name}” on this device. Any requests,
@@ -723,7 +723,7 @@ function CollectionDetail({
                 disabled={working}
                 onClick={() => void adopt()}
               >
-                Use repository
+                Use folder version
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -1044,8 +1044,8 @@ function UnlinkDialog({
         <DialogHeader>
           <DialogTitle>Unlink “{name}”?</DialogTitle>
           <DialogDescription>
-            Keep the last loaded copy on this device. Exports may include
-            private values.
+            Keep a copy on this device. If the folder is unavailable, Conductor
+            keeps the last loaded copy. Exports may include private values.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2 rounded-md border p-3 text-xs">

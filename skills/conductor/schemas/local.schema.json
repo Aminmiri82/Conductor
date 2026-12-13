@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Conductor private variables",
+  "description": "Keep this file private. Delete a key to inherit the public default. A local null blocks fallback.",
+  "type": "object",
+  "propertyNames": { "$ref": "variables.schema.json#/definitions/key" },
+  "additionalProperties": {
+    "type": ["string", "null", "object"],
+    "required": ["value"],
+    "additionalProperties": false,
+    "properties": {
+      "value": { "type": "string" },
+      "enabled": { "type": "boolean", "default": true },
+      "sensitive": { "type": "boolean", "default": false },
+      "required": { "type": "boolean", "default": false }
+    }
+  }
+}

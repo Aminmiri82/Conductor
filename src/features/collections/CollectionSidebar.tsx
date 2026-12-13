@@ -11,7 +11,7 @@ import {
 } from "react";
 import { openSettings } from "@/features/shell/openSettings";
 import { RepositoryIcon } from "./RepositoryIcon";
-import { GitBranch, Import, Plus, RefreshCw } from "lucide-react";
+import { FolderOpen, Import, Plus, RefreshCw } from "lucide-react";
 import { api } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -244,6 +244,33 @@ export function CollectionSidebar() {
     setNewCollectionOpen(true);
   }
 
+  const requestFile = useCallback(
+    async (requestId: string, action: "copy" | "reveal") => {
+      clearError();
+      try {
+        if (action === "reveal") {
+          await api.revealRequestFile(requestId);
+          return;
+        }
+        // WebKit requires the write to start inside the menu gesture,
+        // before the path arrives over IPC.
+        if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
+          const path = api.requestFilePath(requestId);
+          await navigator.clipboard.write([
+            new ClipboardItem({ "text/plain": path }),
+          ]);
+        } else {
+          await navigator.clipboard.writeText(
+            await api.requestFilePath(requestId),
+          );
+        }
+      } catch (error) {
+        setError(error);
+      }
+    },
+    [clearError, setError],
+  );
+
   async function pickCollectionFile() {
     clearError();
     try {
@@ -261,9 +288,7 @@ export function CollectionSidebar() {
       const root = await open({
         directory: true,
         multiple: false,
-        title: relinkCollectionId
-          ? "Relink repository folder"
-          : "Open from repository",
+        title: relinkCollectionId ? "Relink folder" : "Open from folder",
       });
       if (!root) return;
       if (relinkCollectionId) {
@@ -365,15 +390,13 @@ export function CollectionSidebar() {
                     New collection
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => void pickRepository()}>
-                    Open from repository…
+                    Open from folder…
                   </DropdownMenuItem>
                   {activeCollectionId && (
                     <DropdownMenuItem
                       onSelect={() => openSettings({ tab: "collections" })}
                     >
-                      {repository
-                        ? "Manage repository…"
-                        : "Link to repository…"}
+                      {repository ? "Manage linked folder…" : "Link to folder…"}
                     </DropdownMenuItem>
                   )}
                   {repository && activeCollectionId ? (
@@ -381,12 +404,12 @@ export function CollectionSidebar() {
                       <DropdownMenuItem
                         onSelect={() => void refreshRepositories()}
                       >
-                        Refresh repository
+                        Refresh from folder
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         onSelect={() => void pickRepository(activeCollectionId)}
                       >
-                        Locate repository…
+                        Locate linked folder…
                       </DropdownMenuItem>
                     </>
                   ) : null}
@@ -424,9 +447,9 @@ export function CollectionSidebar() {
               <button
                 type="button"
                 className="min-w-0 flex-1 truncate text-left text-xs text-[var(--app-dim)] hover:text-[var(--app-text)]"
-                title="Manage repository"
+                title="Manage linked folder"
                 onClick={() => openSettings({ tab: "collections" })}
-                aria-label="Manage repository"
+                aria-label="Manage linked folder"
               >
                 <span
                   role="status"
@@ -446,8 +469,8 @@ export function CollectionSidebar() {
                 variant="ghost"
                 className="size-7 text-muted-foreground"
                 disabled={refreshing}
-                title="Refresh repository"
-                aria-label="Refresh repository"
+                title="Refresh from folder"
+                aria-label="Refresh from folder"
                 onClick={() => void refreshRepositories()}
               >
                 <RefreshCw className="size-4" />
@@ -469,7 +492,7 @@ export function CollectionSidebar() {
                     size="sm"
                     onClick={() => void pickRepository(activeCollectionId)}
                   >
-                    Locate repository…
+                    Locate linked folder…
                   </Button>
                 ) : (
                   <Button
@@ -532,6 +555,7 @@ export function CollectionSidebar() {
                 onCreateRequest={createRequestIn}
                 onCreateFolder={createFolderAndRename}
                 onDuplicateRequest={duplicateRequest}
+                onRequestFile={repository ? requestFile : undefined}
                 onDeleteNode={confirmDeleteNode}
                 onBeginDrag={beginDrag}
                 onEndDrag={endDrag}
@@ -581,8 +605,8 @@ export function CollectionSidebar() {
               className="justify-start gap-2"
               onClick={() => void pickRepository()}
             >
-              <GitBranch className="text-muted-foreground" />
-              Open from repository…
+              <FolderOpen className="text-muted-foreground" />
+              Open from folder…
             </Button>
           </div>
         )}

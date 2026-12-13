@@ -1,6 +1,24 @@
-use super::super::{read_link, refresh_locked, Changes, Delivery, Watch};
-use super::*;
-use crate::commands::models::PrivateEnvironmentAction as Action;
+use super::super::{
+    cache::Files,
+    files::{format, paths, validation, writes::Batch},
+    input, read_link, read_manifest,
+    sync::{refresh_locked, snapshot::Snapshot},
+    Changes, Delivery,
+};
+use super::{
+    cache_scope, check_private, ensure_ignore, environment_stem, files, local_path, private_stem,
+    read_file, target, with_refresh, Entries, LocalValue, LocalValues, Shared, Target,
+    ENVIRONMENTS, LOCAL,
+};
+use crate::{
+    commands::models::{PrivateEnvironmentAction as Action, VariableTarget},
+    storage::StorageError,
+};
+use rusqlite::{params, Connection};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 pub(in super::super) fn id(cid: &str, path: &str) -> String {
     format!("{cid}/private/{path}")
@@ -15,8 +33,8 @@ pub(in super::super) fn cache(
     local: &LocalValues,
     changes: &mut Changes,
 ) -> Result<(), StorageError> {
-    let mut statement=connection.prepare(
-        "SELECT id, private_file FROM environments WHERE collection_id=? AND private_file IS NOT NULL"
+    let mut statement = connection.prepare(
+        "SELECT id, private_file FROM environments WHERE collection_id=? AND private_file IS NOT NULL",
     )?;
     let mut old = statement
         .query_map([cid], |row| {
@@ -37,8 +55,10 @@ pub(in super::super) fn cache(
              VALUES(?1, ?2, ?3, ?4, ?5, ?5)
              ON CONFLICT(id) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at
              WHERE name IS NOT excluded.name",
-            params![scope,cid,name,path,now],
-        )?>0 {changes.environments.push(scope.clone());}
+            params![scope, cid, name, path, now],
+        )? > 0 {
+            changes.environments.push(scope.clone());
+        }
         changes.variables |= cache_scope(
             connection,
             cid,
@@ -60,13 +80,18 @@ pub(in super::super) fn cache(
     Ok(())
 }
 
-fn create(root: &Path, name: &str, entries: Entries) -> Result<String, StorageError> {
+fn create(
+    batch: &mut Batch,
+    root: &Path,
+    name: &str,
+    entries: Entries,
+) -> Result<String, StorageError> {
     let name = name.trim();
     if name.is_empty() {
         return Err(input("Enter an environment name."));
     }
-    let mut slugs = format::Slugs::default();
-    for path in format::list(root, ENVIRONMENTS)? {
+    let mut slugs = paths::Slugs::default();
+    for path in paths::list(root, ENVIRONMENTS)? {
         if let Some(base) = path
             .strip_suffix(".local.json")
             .or_else(|| path.strip_suffix(".json"))
@@ -75,11 +100,12 @@ fn create(root: &Path, name: &str, entries: Entries) -> Result<String, StorageEr
         }
     }
     let path = local_path(Some(environment_stem(&slugs.file(ENVIRONMENTS, name))));
-    write_file(root, &path, None, &Entries::new(), &entries)?;
+    files::write_file(batch, root, &path, None, &Entries::new(), &entries)?;
     Ok(path)
 }
 
 fn rename(
+    batch: &mut Batch,
     root: &Path,
     stem: &str,
     name: &str,
@@ -88,16 +114,16 @@ fn rename(
     if name.trim().is_empty() {
         return Err(input("Enter an environment name."));
     }
-    let next = format::slug(name);
+    let next = paths::slug(name);
     let shared = format!("{ENVIRONMENTS}/{stem}.json");
     let new_shared = format!("{ENVIRONMENTS}/{next}.json");
-    format::validate_readable_path(&new_shared)?;
+    paths::validate_readable_path(&new_shared)?;
     if next == stem {
         return Ok(next);
     }
     let local = local_path(Some(stem));
     let new_local = local_path(Some(&next));
-    if format::read(root, &new_shared)?.is_some() || format::read(root, &new_local)?.is_some() {
+    if paths::read(root, &new_shared)?.is_some() || paths::read(root, &new_local)?.is_some() {
         return Err(input("An environment with that filename already exists."));
     }
     let (overrides, _) = read_file(root, &local)?;
@@ -114,20 +140,74 @@ fn rename(
     }
     // Install both destinations before removing either source. Byte checks
     // prevent cleanup from removing a concurrent edit.
-    for (index, (_, path, bytes)) in moves.iter().enumerate() {
-        if let Err(error) = format::replace(root, path, None, Some(bytes)) {
-            for (_, installed, original) in &moves[..index] {
-                format::replace(root, installed, Some(original), None)?;
-            }
-            return Err(error);
-        }
+    for (_, path, bytes) in &moves {
+        batch.replace(root, path, None, Some(bytes.clone()))?;
     }
-    format::sync_directories(root, [moves[0].1.as_str()])?;
-    for (old, _, bytes) in moves.iter().rev() {
-        format::replace(root, old, Some(bytes), None)?;
+    for (old, _, bytes) in moves.into_iter().rev() {
+        batch.replace(root, &old, Some(bytes), None)?;
     }
-    format::sync_directories(root, [moves[0].1.as_str()])?;
     Ok(next)
+}
+
+// Validate the exact names and values the user reviewed before encoding
+// the shared file. Keys the user kept private become null placeholders.
+fn reviewed_share(
+    entries: &Entries,
+    keys: &BTreeSet<String>,
+    values: &BTreeMap<String, String>,
+) -> Result<(Vec<u8>, Entries), StorageError> {
+    let mut remaining = entries.clone();
+    if remaining.len() != keys.len() || !remaining.keys().all(|key| keys.contains(key)) {
+        return Err(input("Variable names changed. Review them again."));
+    }
+    for (key, value) in values {
+        if !validation::valid_variable_key(key)
+            || entries.get(key).map(|v| v.fields().0) != Some(value.as_str())
+        {
+            return Err(input(format!(
+                "The value for {key:?} changed. Review it again."
+            )));
+        }
+        remaining.shift_remove(key);
+    }
+    // Shared nulls carry the requirement. Drop redundant flags left
+    // by earlier versions when the environment was private.
+    for entry in remaining.values_mut() {
+        let (value, enabled, _) = entry.fields();
+        *entry = LocalValue::new(value.into(), enabled, false);
+    }
+    let secrets = remaining.keys().cloned().collect();
+    validation::validate_shared(values, &secrets)?;
+    let encoded = format::encode(
+        &entries
+            .keys()
+            .map(|key| (key, values.get(key)))
+            .collect::<indexmap::IndexMap<_, _>>(),
+    )?;
+    Ok((encoded, remaining))
+}
+
+fn standalone_entries(env: Shared, overrides: Entries) -> Entries {
+    let mut entries = Entries::new();
+    for key in env.order {
+        let value = if let Some(default) = env.values.get(&key) {
+            overrides
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| LocalValue::Plain(default.clone()))
+        } else {
+            let (value, enabled, _) = overrides
+                .get(&key)
+                .map(LocalValue::fields)
+                .unwrap_or(("", true, true));
+            LocalValue::standalone(value, enabled)
+        };
+        entries.insert(key, value);
+    }
+    for (key, value) in overrides {
+        entries.entry(key).or_insert(value);
+    }
+    entries
 }
 
 pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<String, StorageError> {
@@ -143,23 +223,32 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
             environment_id: environment_id.clone(),
         },
     };
-    let target =
-        target(connection, &scope)?.ok_or_else(|| input("Choose a repository collection."))?;
+    let target = target(connection, &scope)?.ok_or_else(|| input("Choose a linked collection."))?;
+    with_refresh(connection, &target, |connection, batch| {
+        change(connection, batch, &target, action)
+    })
+}
+
+fn change(
+    connection: &mut Connection,
+    batch: &mut Batch,
+    target: &Target,
+    action: Action,
+) -> Result<String, StorageError> {
     let root = &target.root;
     let cid = &target.collection_id;
-    let _lock = lock_root(root)?;
     read_manifest(root, Some(&target.manifest_id))?;
-    let link = read_link(connection, cid)?.ok_or_else(|| input("Repository disconnected."))?;
+    let link = read_link(connection, cid)?.ok_or_else(|| input("Folder disconnected."))?;
     ensure_ignore(root)?;
     let mut shared_path = None;
     let deleting = matches!(action, Action::Delete { .. });
     let file = if let Action::Rename { name, .. } = &action {
         let next = if let Some(file) = &target.private_file {
             check_standalone(root, file)?;
-            rename(root, private_stem(file), name, None)?
+            rename(batch, root, private_stem(file), name, None)?
         } else {
             let (path, bytes, _) = target.read_environment(connection)?;
-            rename(root, environment_stem(&path), name, Some(bytes))?
+            rename(batch, root, environment_stem(&path), name, Some(bytes))?
         };
         if target.private_file.is_none() {
             shared_path = Some(format!("{ENVIRONMENTS}/{next}.json"));
@@ -170,7 +259,7 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
         let (bytes, entries) = read_file(root, file)?;
         let bytes = bytes.ok_or_else(|| input("Private environment no longer exists."))?;
         match action {
-            Action::Copy { name, .. } => create(root, &name, entries)?,
+            Action::Copy { name, .. } => create(batch, root, &name, entries)?,
             Action::Share {
                 name, keys, values, ..
             } => {
@@ -181,92 +270,37 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
                     ));
                 }
                 check_private(root, &[file])?;
-                let mut remaining = entries.clone();
-                if remaining.len() != keys.len() || !remaining.keys().all(|key| keys.contains(key))
-                {
-                    return Err(input("Variable names changed. Review them again."));
-                }
-                for (key, value) in &values {
-                    if !format::valid_variable_key(key)
-                        || entries.get(key).map(|v| v.fields().0) != Some(value.as_str())
-                    {
-                        return Err(input(format!(
-                            "The value for {key:?} changed. Review it again."
-                        )));
-                    }
-                    remaining.shift_remove(key);
-                }
-                // Shared nulls carry the requirement. Drop redundant flags left
-                // by earlier versions when the environment was private.
-                for entry in remaining.values_mut() {
-                    let (value, enabled, _) = entry.fields();
-                    *entry = LocalValue::new(value.into(), enabled, false);
-                }
-                let secrets = remaining.keys().cloned().collect();
-                format::validate_shared(&values, &secrets)?;
-                let encoded = format::encode(
-                    &entries
-                        .keys()
-                        .map(|key| (key, values.get(key)))
-                        .collect::<indexmap::IndexMap<_, _>>(),
-                )?;
+                let (encoded, remaining) = reviewed_share(&entries, &keys, &values)?;
                 let shared = format!("{ENVIRONMENTS}/{stem}.json");
-                if format::read(root, file)?.as_deref() != Some(&bytes) {
+                if paths::read(root, file)?.as_deref() != Some(&bytes) {
                     return Err(input("Local values changed. Review them again."));
                 }
-                format::replace(root, &shared, None, Some(&encoded))?;
-                format::sync_directories(root, [shared.as_str()])?;
-                write_override(root, file, Some(&bytes), &entries, &remaining)?;
+                batch.replace(root, &shared, None, Some(encoded))?;
+                files::write_override(batch, root, file, Some(bytes), &entries, &remaining)?;
                 shared_path = Some(shared);
                 file.into()
             }
             Action::Delete { .. } => {
-                format::replace(root, file, Some(&bytes), None)?;
-                format::sync_directories(root, [file])?;
+                batch.replace(root, file, Some(bytes), None)?;
                 file.into()
             }
             _ => return Err(input("Invalid private environment action.")),
         }
     } else if let Action::Create { name, .. } = action {
-        create(root, &name, Entries::new())?
+        create(batch, root, &name, Entries::new())?
     } else {
         let (path, bytes, env) = target.read_environment(connection)?;
         let stem = environment_stem(&path);
         let local = local_path(Some(stem));
         let (prior, overrides) = read_file(root, &local)?;
-        let mut entries = Entries::new();
-        for key in env.order {
-            let value = if let Some(default) = env.values.get(&key) {
-                overrides
-                    .get(&key)
-                    .cloned()
-                    .unwrap_or_else(|| LocalValue::Plain(default.clone()))
-            } else {
-                let (value, enabled, _) = overrides
-                    .get(&key)
-                    .map(LocalValue::fields)
-                    .unwrap_or(("", true, true));
-                LocalValue::standalone(value, enabled)
-            };
-            entries.insert(key, value);
-        }
-        for (key, value) in overrides {
-            entries.entry(key).or_insert(value);
-        }
+        let entries = standalone_entries(env, overrides);
         match action {
-            Action::Copy { name, .. } => create(root, &name, entries)?,
+            Action::Copy { name, .. } => create(batch, root, &name, entries)?,
             Action::Move { .. } => {
                 check_private(root, &[&local])?;
                 // Until the shared file is removed this is a recoverable override.
-                format::replace(
-                    root,
-                    &local,
-                    prior.as_deref(),
-                    Some(&format::encode(&entries)?),
-                )?;
-                format::sync_directories(root, [local.as_str()])?;
-                format::replace(root, &path, Some(&bytes), None)?;
-                format::sync_directories(root, [path.as_str()])?;
+                batch.replace(root, &local, prior, Some(format::encode(&entries)?))?;
+                batch.replace(root, &path, Some(bytes), None)?;
                 local
             }
             _ => return Err(input("Choose a private environment.")),
@@ -276,7 +310,7 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
         connection,
         cid,
         &link,
-        Watch::read(root),
+        Snapshot::read(root),
         Delivery::Deferred,
     )?;
     let result = if let Some(path) = shared_path {
@@ -297,16 +331,16 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
             )?)
     {
         return Err(input(
-            "Environment changed on disk. Check repository issues and refresh.",
+            "Environment changed on disk. Check linked folder issues and refresh.",
         ));
     }
     Ok(result)
 }
 
 pub(super) fn check_standalone(root: &Path, file: &str) -> Result<(), StorageError> {
-    if !format::private_filename(file)
+    if !paths::private_filename(file)
         || file == LOCAL
-        || format::read(root, &format!("{ENVIRONMENTS}/{}.json", private_stem(file)))?.is_some()
+        || paths::read(root, &format!("{ENVIRONMENTS}/{}.json", private_stem(file)))?.is_some()
     {
         return Err(input(
             "Environment changed on disk. Refresh before editing.",

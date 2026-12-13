@@ -1,0 +1,10 @@
+{
+  "requests": {
+    "health": {
+      "id": "fc66fcc3-f0e8-47ca-8a24-c4740e0d9057",
+      "name": "Health check",
+      "method": "GET",
+      "url": "{{baseUrl}}/health"
+    }
+  }
+}

@@ -172,7 +172,6 @@ pub(crate) async fn send(
     // Most sends have no script writes; they must not wait on the write lock.
     if !script_writes.is_empty() {
         state.database.with_connection(|connection| {
-            let tx = connection.transaction()?;
             let mut writes = Vec::with_capacity(script_writes.len());
             for variable in &script_writes {
                 let target = match variable.scope {
@@ -200,9 +199,7 @@ pub(crate) async fn send(
                 });
             }
 
-            save_script_variables(&tx, &writes, &now)?;
-            tx.commit()?;
-            Ok(())
+            save_script_variables(connection, &writes, &now)
         })?;
     }
 

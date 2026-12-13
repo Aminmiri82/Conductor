@@ -88,7 +88,7 @@ export default function RepositoryConflict({
           disabled={saving}
           onClick={() => void resolveRepositoryConflict("keep")}
         >
-          Overwrite repository version
+          Overwrite file version
         </Button>
       )}
     </div>
@@ -98,8 +98,8 @@ export default function RepositoryConflict({
       <span role="status" className="flex items-center gap-2">
         <AlertTriangle aria-hidden className="size-4 shrink-0" />
         {removed
-          ? "Request removed from the repository."
-          : "Request changed in the repository."}
+          ? "Request removed from the linked folder."
+          : "Request changed in the linked folder."}
       </span>
       {removed ? (
         actions
@@ -149,7 +149,7 @@ export default function RepositoryConflict({
                       {values.map((value, index) => (
                         <div key={index} className="min-w-0">
                           <span className="text-muted-foreground">
-                            {index ? "Repository" : "Your draft"}
+                            {index ? "File" : "Your draft"}
                           </span>
                           <pre className="app-mono app-scroll mt-1 max-h-52 overflow-auto rounded-md bg-muted p-3 whitespace-pre-wrap select-text wrap-anywhere">
                             {value}

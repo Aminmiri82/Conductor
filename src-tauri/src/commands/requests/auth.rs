@@ -30,7 +30,7 @@ pub(super) fn inherited_auth_for_request(
         {
             return if require_current {
                 Err(StorageError::InvalidInput(
-                    "This request is no longer in the repository. Recover the draft to continue."
+                    "This request is no longer in the linked folder. Recover the draft to continue."
                         .into(),
                 ))
             } else {

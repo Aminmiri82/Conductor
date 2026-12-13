@@ -1,10 +1,10 @@
-import { GitBranch } from "lucide-react";
+import { FolderSync } from "lucide-react";
 
 export function RepositoryIcon() {
   return (
-    <GitBranch
+    <FolderSync
       className="size-3.5 shrink-0 text-[var(--app-dim)]"
-      aria-label="Repository collection"
+      aria-label="Collection linked to a folder"
     />
   );
 }

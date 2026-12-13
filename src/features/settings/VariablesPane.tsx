@@ -617,7 +617,7 @@ export function VariablesPane({
       file
         ? `Delete private environment “${name}” and its values?`
         : linked
-          ? `Delete “${name}” from the repository and its private values from this device?`
+          ? `Delete “${name}” from the linked folder and its private values from this device?`
           : `Delete environment “${name}”?`,
       { kind: "warning", okLabel: "Delete", cancelLabel: "Cancel" },
     );

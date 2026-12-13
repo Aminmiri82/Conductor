@@ -1,0 +1,34 @@
+{
+  "json.schemas": [
+    {
+      "fileMatch": ["/.conductor/collection.json"],
+      "url": "./.agents/skills/conductor/schemas/collection.schema.json"
+    },
+    {
+      "fileMatch": ["/.conductor/requests/root.json"],
+      "url": "./.agents/skills/conductor/schemas/root.schema.json"
+    },
+    {
+      "fileMatch": [
+        "/.conductor/requests/**/*.json",
+        "!/.conductor/requests/root.json"
+      ],
+      "url": "./.agents/skills/conductor/schemas/requests.schema.json"
+    },
+    {
+      "fileMatch": [
+        "/.conductor/variables/collection/collection.json",
+        "/.conductor/variables/environments/*.json",
+        "!/.conductor/variables/environments/*.local.json"
+      ],
+      "url": "./.agents/skills/conductor/schemas/variables.schema.json"
+    },
+    {
+      "fileMatch": [
+        "/.conductor/variables/collection/collection.local.json",
+        "/.conductor/variables/environments/*.local.json"
+      ],
+      "url": "./.agents/skills/conductor/schemas/local.schema.json"
+    }
+  ]
+}

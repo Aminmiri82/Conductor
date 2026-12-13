@@ -1,4 +1,4 @@
-use super::*;
+use super::{super::files::validation, *};
 use crate::commands::collections::tree::delete_subtree;
 use serde_json::{json, Value};
 
@@ -114,7 +114,7 @@ fn refresh_reports_bad_or_oversized_group_paths_and_keeps_last_good_requests() {
     }
     fs::File::create(groups.join("root.json"))
         .unwrap()
-        .set_len(format::MAX_FILE_BYTES + 1)
+        .set_len(paths::MAX_FILE_BYTES + 1)
         .unwrap();
 
     let refreshed = refresh_all(&mut connection).unwrap();
@@ -136,7 +136,7 @@ fn refresh_reports_bad_or_oversized_group_paths_and_keeps_last_good_requests() {
     );
     assert_eq!(
         fs::metadata(groups.join("root.json")).unwrap().len(),
-        format::MAX_FILE_BYTES + 1
+        paths::MAX_FILE_BYTES + 1
     );
 
     fs::write(groups.join("root.json"), old).unwrap();
@@ -528,6 +528,7 @@ fn ui_placeholder_keys_are_unique_and_legacy_git_merge_keeps_both_requests() {
         ]);
         git
     };
+    // Agents may run this test. Git history and merges are confined to the disposable Scratch repo.
     let mut import = git()
         .args(["fast-import", "--quiet"])
         .stdin(Stdio::piped())
@@ -701,7 +702,7 @@ fn publishing_inline_credentials_keeps_them_local_and_leaves_the_original_intact
     let published: Value = serde_json::from_str(&shared).unwrap();
     let auth = &published["requests"]["re-u-commande"]["auth"];
     for field in ["username", "password"] {
-        let key = format::variable_reference(auth[field].as_str().unwrap()).unwrap();
+        let key = validation::variable_reference(auth[field].as_str().unwrap()).unwrap();
         assert_eq!(
             local[key],
             if field == "username" {

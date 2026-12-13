@@ -1,8 +1,17 @@
-use super::{
-    apply_edits, cache, file_stamp, format, group, input, lock_root, read_group, read_link,
-    record_watch, refresh_after, refresh_locked, remote_id, Delivery, Edit, Entity, File,
-    IssueKind, RequestGroup, Watch, MANIFEST, MAX_REPOSITORY_BYTES, REPOSITORY_SIZE_ERROR,
+use super::super::{
+    cache::{self, Entity, File, RequestGroup, MANIFEST},
+    files::{
+        format, group,
+        writes::{apply_edits, Edit},
+    },
+    input, lock_root, read_link, remote_id,
+    sync::{
+        deliver, refresh_locked,
+        snapshot::{file_stamp, Snapshot},
+    },
+    Delivery, IssueKind, WatchState, MAX_REPOSITORY_BYTES, REPOSITORY_SIZE_ERROR,
 };
+use super::{read_group, record_watch};
 use crate::{
     commands::{models::RequestDetail, requests::SaveRequestResult},
     storage::StorageError,
@@ -24,7 +33,7 @@ pub(crate) fn save_linked_request(
     };
     let root = Path::new(&link.root);
     let _lock = lock_root(root)?;
-    let watch = Watch::read(root)?;
+    let watch = Snapshot::read(root)?;
     let (watch, mut refresh) = if watch.matches(link.watch.as_ref()) && link.pending.is_none() {
         (Some(watch), None)
     } else {
@@ -35,7 +44,7 @@ pub(crate) fn save_linked_request(
             Ok(watch),
             Delivery::Immediate,
         )?;
-        let refresh = refresh_after(connection, Some((collection_id, changes)))?;
+        let refresh = deliver(connection, [(collection_id.to_owned(), link, changes)])?;
         link = read_link(connection, collection_id)?.expect("locked linked collection");
         (watch, Some(refresh))
     };
@@ -59,7 +68,7 @@ pub(crate) fn save_linked_request(
     }
 
     let saved = watch
-        .ok_or_else(|| input("Refresh failed. Fix repository issues before editing."))
+        .ok_or_else(|| input("Refresh failed. Fix linked folder issues before editing."))
         .and_then(|watch| {
             save_current(
                 connection,
@@ -98,8 +107,8 @@ pub(crate) fn save_linked_request(
 fn save_current(
     connection: &mut Connection,
     root: &Path,
-    state: Option<super::WatchState>,
-    watch: Watch,
+    state: Option<WatchState>,
+    watch: Snapshot,
     collection_id: &str,
     previous: cache::StoredFile,
     update: impl FnOnce(&Connection) -> Result<(), StorageError>,
@@ -110,7 +119,7 @@ fn save_current(
         .ok_or_else(|| input("Request file removed. Refresh before editing."))?;
     let (bytes, group) = read_group(root, &path)?.ok_or_else(|| {
         input(format!(
-            "{path} was removed on disk. Refresh the repository before editing."
+            "{path} was removed on disk. Refresh from the folder before editing."
         ))
     })?;
     let id = remote_id(&previous.id);
@@ -122,7 +131,7 @@ fn save_current(
         .map_err(|error| input(format!("{path} [{id}]: {error}")))?;
     if original.as_deref() != Some(previous.contents.as_slice()) {
         return Err(input(format!(
-            "{path} [{id}] has changed on disk. Refresh the repository before editing."
+            "{path} [{id}] has changed on disk. Refresh from the folder before editing."
         )));
     }
 
@@ -134,9 +143,9 @@ fn save_current(
         tx.commit()?;
         return Ok(previous.revision);
     }
-    if file_stamp(root, MANIFEST)? != watch.0.get(MANIFEST).copied() {
+    if file_stamp(root, MANIFEST)? != watch.files.get(MANIFEST).copied() {
         return Err(input(
-            "collection.json has changed on disk. Refresh the repository before editing.",
+            "collection.json has changed on disk. Refresh from the folder before editing.",
         ));
     }
     let next = group::edit_with_keys(

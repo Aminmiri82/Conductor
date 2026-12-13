@@ -25,13 +25,14 @@ mcp-bridge = ["dep:tauri-plugin-mcp-bridge"]
 perf-harness = []
 
 [dependencies]
+notify = "9"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 bytes = "1"
 indexmap = { version = "2", features = ["serde"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
-tokio = { version = "1.52.2", features = ["fs"] }
+tokio = { version = "1.52.2", features = ["fs", "sync", "time"] }
 tokio-util = { version = "0.7.17", features = ["io"] }
 thiserror = "2.0.18"
 uuid = { version = "1.23.1", features = ["v4"] }

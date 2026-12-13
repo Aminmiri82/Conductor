@@ -1,0 +1,13 @@
+{
+  "conductorFormat": 2,
+  "id": "ef198faa-4dcf-47a6-b1a3-4f97fdb6bed1",
+  "name": "Local API",
+  "folders": [
+    {
+      "id": "cedba5e9-657d-47dc-9e7b-8a321133b696",
+      "name": "Users",
+      "position": 1,
+      "auth": { "authType": "bearer", "token": "{{accessToken}}" }
+    }
+  ]
+}

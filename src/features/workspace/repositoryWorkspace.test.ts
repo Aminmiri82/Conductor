@@ -321,3 +321,26 @@ it("reports preview resolution only when the refresh updated the active request"
     }),
   ).toBe(true);
 });
+
+it("reports an external URL edit on a dirty tab without fetching the tree", async () => {
+  const commands: string[] = [];
+  mockIPC((command) => {
+    commands.push(command);
+    return resolved;
+  });
+  const update = refresh([
+    {
+      ...removed,
+      revision: "edited",
+      name: request.name,
+      method: request.method,
+    },
+  ]);
+  update.changedCollectionIds = [];
+  await applyRepositoryRefresh(update);
+  expect(getDraft(request.id)).toBe(request);
+  expect(useWorkspaceStore.getState().tabs[0]?.conflict?.revision).toBe(
+    "edited",
+  );
+  expect(commands).not.toContain("get_collection_tree");
+});
