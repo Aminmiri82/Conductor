@@ -1,3 +1,4 @@
+use super::{paths, validation};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ops::Range,
@@ -7,23 +8,23 @@ use crate::storage::StorageError;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use super::{
-    format::{self, Request},
-    input as invalid,
+use super::super::{
+    files::format::{self, Request},
+    input as invalid, NEW_REQUEST,
 };
 
-pub(super) struct Group {
-    pub(super) folder_id: Option<String>,
-    pub(super) requests: BTreeMap<String, Result<Request, String>>,
-    pub(super) identity_issue: Option<String>,
-    pub(super) duplicate_keys: BTreeSet<String>,
-    pub(super) duplicate_ids: BTreeSet<String>,
+pub(in super::super) struct Group {
+    pub folder_id: Option<String>,
+    pub requests: BTreeMap<String, Result<Request, String>>,
+    pub identity_issue: Option<String>,
+    pub duplicate_keys: BTreeSet<String>,
+    pub duplicate_ids: BTreeSet<String>,
     entries: Range<usize>,
     members: Vec<Member>,
 }
 
 impl Group {
-    pub(super) fn request_bytes(&self, id: &str) -> Result<Option<Vec<u8>>, StorageError> {
+    pub fn request_bytes(&self, id: &str) -> Result<Option<Vec<u8>>, StorageError> {
         match self.requests.get(id) {
             Some(Ok(request)) => format::encode(request).map(Some),
             Some(Err(error)) => Err(invalid(error.clone())),
@@ -39,7 +40,7 @@ struct Member {
     value: Range<usize>,
 }
 
-pub(super) fn parse(contents: &[u8]) -> Result<Group, StorageError> {
+pub(in super::super) fn parse(contents: &[u8]) -> Result<Group, StorageError> {
     let (folder_id, entries) = envelope(contents)?;
     let map = &contents[entries.clone()];
     let mut members = format::json_members(map, |member| Member {
@@ -72,7 +73,7 @@ pub(super) fn parse(contents: &[u8]) -> Result<Group, StorageError> {
             }
             continue;
         };
-        let parsed = if !format::slug_key(&member.key) {
+        let parsed = if !paths::slug_key(&member.key) {
             Err(format!(
                 "invalid request key {}: use lowercase letters, digits and hyphens",
                 member.key
@@ -116,16 +117,16 @@ fn member_id(raw: &[u8]) -> Option<String> {
         id: String,
     }
     let Identity { id } = serde_json::from_slice(raw).ok()?;
-    format::validate_id(&id).ok()?;
+    validation::validate_id(&id).ok()?;
     Some(id)
 }
 
-pub(super) fn folder_id(contents: &[u8]) -> Result<Option<String>, StorageError> {
+pub(in super::super) fn folder_id(contents: &[u8]) -> Result<Option<String>, StorageError> {
     Ok(envelope(contents)?.0)
 }
 
 impl Group {
-    pub(super) fn key(&self, id: &str) -> Option<&str> {
+    pub fn key(&self, id: &str) -> Option<&str> {
         self.members
             .iter()
             .find(|member| member.id.as_deref() == Some(id))
@@ -134,7 +135,7 @@ impl Group {
 }
 
 #[cfg(test)]
-pub(super) fn key_for(contents: &[u8], id: &str) -> Result<Option<String>, StorageError> {
+pub(in super::super) fn key_for(contents: &[u8], id: &str) -> Result<Option<String>, StorageError> {
     Ok(parse(contents)?.key(id).map(str::to_owned))
 }
 
@@ -148,7 +149,7 @@ fn duplicate_keys(members: &[Member]) -> HashSet<&str> {
 }
 
 #[cfg(test)]
-pub(super) fn edit(
+pub(in super::super) fn edit(
     previous: Option<&[u8]>,
     folder_id: Option<&str>,
     edits: &BTreeMap<String, Option<&Request>>,
@@ -162,7 +163,7 @@ pub(super) fn edit(
     )
 }
 
-pub(super) fn edit_with_keys(
+pub(in super::super) fn edit_with_keys(
     previous: Option<(&[u8], &Group)>,
     folder_id: Option<&str>,
     edits: &BTreeMap<String, Option<&Request>>,
@@ -190,7 +191,7 @@ pub(super) fn edit_with_keys(
     let entries = &group.entries;
     let map = &contents[entries.clone()];
     let members = &group.members;
-    let mut slugs = format::Slugs::default();
+    let mut slugs = paths::Slugs::default();
     for member in members {
         slugs.reserve(&member.key);
     }
@@ -210,9 +211,9 @@ pub(super) fn edit_with_keys(
                 .get(id)
                 .and_then(|request| request.as_ref().ok());
             if let Some(request) = replacement.filter(|request| {
-                super::placeholder_key(&key, "new-request")
-                    && !request.name.eq_ignore_ascii_case(super::NEW_REQUEST)
-                    && previous.is_some_and(|old| old.name.eq_ignore_ascii_case(super::NEW_REQUEST))
+                paths::placeholder_key(&key, "new-request")
+                    && !request.name.eq_ignore_ascii_case(NEW_REQUEST)
+                    && previous.is_some_and(|old| old.name.eq_ignore_ascii_case(NEW_REQUEST))
             }) {
                 key = slugs.claim("", &request.name);
             } else if !retained_keys.insert(member.key.as_str()) {
@@ -284,8 +285,8 @@ pub(super) fn edit_with_keys(
     Ok(output)
 }
 
-fn claim_request_key(slugs: &mut format::Slugs, request: &Request) -> String {
-    if request.name.eq_ignore_ascii_case(super::NEW_REQUEST) {
+fn claim_request_key(slugs: &mut paths::Slugs, request: &Request) -> String {
+    if request.name.eq_ignore_ascii_case(NEW_REQUEST) {
         slugs.claim("", &format!("new-request-{}", request.id))
     } else {
         slugs.claim("", &request.name)
@@ -332,7 +333,7 @@ fn envelope(bytes: &[u8]) -> Result<(Option<String>, Range<usize>), StorageError
         return Err(invalid("expected a JSON object"));
     }
     if let Some(id) = &envelope.folder_id {
-        format::validate_id(id)?;
+        validation::validate_id(id)?;
     }
     let requests = envelope.requests.get();
     let start = requests.as_ptr() as usize - bytes.as_ptr() as usize;

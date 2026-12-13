@@ -571,8 +571,7 @@ pub fn save_shared_variable(
 ) -> Result<RepositoryRefresh, CommandError> {
     Ok(state.database.with_connection(|connection| {
         let target = repository_target(connection, &target)?;
-        values::edit_shared(connection, &target, &key, change)?;
-        repository::refresh_all(connection)
+        values::edit_shared(connection, &target, &key, change)
     })?)
 }
 
@@ -666,9 +665,7 @@ fn apply_changes(
         }
     }
     drop(delete);
-    let needs_reload = values::edit(&tx, &linked)?;
-    tx.commit()?;
-    Ok(needs_reload)
+    values::edit(tx, &linked)
 }
 
 fn write_entry(
@@ -776,18 +773,19 @@ fn environment_not_found() -> StorageError {
 }
 
 pub(crate) fn save_script_variables(
-    connection: &Connection,
+    connection: &mut Connection,
     writes: &[(VariableTarget, &str, &str)],
     now: &str,
 ) -> Result<(), StorageError> {
+    let tx = connection.transaction()?;
     let mut linked = Vec::new();
     for (target, key, value) in writes {
-        if let Some(target) = values::target(connection, target)? {
+        if let Some(target) = values::target(&tx, target)? {
             linked.push((target, *key, *value));
             continue;
         }
         let (scope, collection_id, environment_id) = target.columns();
-        connection.execute(
+        tx.execute(
             "INSERT INTO variables
              (scope, collection_id, environment_id, key, current_value, enabled, sensitive,
               created_at, updated_at)
@@ -799,7 +797,7 @@ pub(crate) fn save_script_variables(
             params![scope, collection_id, environment_id, key, value, now, now],
         )?;
     }
-    values::set_script_values(connection, &linked)
+    values::set_script_values(tx, &linked)
 }
 
 #[derive(Debug)]

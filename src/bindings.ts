@@ -7,6 +7,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
+	watchFolder: (collectionId: string | null) => __TAURI_INVOKE<null>("watch_folder", { collectionId }),
 	getWorkspaceState: (key: string) => __TAURI_INVOKE<FrontendJson | null>("get_workspace_state", { key }),
 	setWorkspaceState: (key: string, value: FrontendJson) => __TAURI_INVOKE<null>("set_workspace_state", { key, value }),
 	/**  Linked edits keep values local and declare new keys in shared scopes. */
@@ -75,6 +76,8 @@ export const commands = {
 	 *  name lives on the request row too.
 	 */
 	renameFolder: (nodeId: string, name: string) => __TAURI_INVOKE<null>("rename_folder", { nodeId, name }),
+	requestFilePath: (requestId: string) => __TAURI_INVOKE<string>("request_file_path", { requestId }),
+	revealRequestFile: (requestId: string) => __TAURI_INVOKE<null>("reveal_request_file", { requestId }),
 	/**
 	 *  With `include_values`, fills in every variable the request's environment
 	 *  has, secrets included (the user asked for a runnable command); without it,
@@ -98,6 +101,7 @@ export const commands = {
 /** Events */
 export const events = {
 	appMenuAction: makeEvent<AppMenuAction, AppMenuAction>("app-menu-action"),
+	folderChanged: makeEvent<FolderChanged, FolderChanged>("folder-changed"),
 };
 
 /* Types */
@@ -261,6 +265,8 @@ export type FileBody = {
 	path?: string | null,
 	contentType?: string | null,
 };
+
+export type FolderChanged = string;
 
 export type FolderSize = {
 	name: string,

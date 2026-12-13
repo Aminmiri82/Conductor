@@ -1,0 +1,4 @@
+*.local.json
+.local.json-*.tmp
+.conductor-*.tmp
+.*.conductor-deleted-*.tmp

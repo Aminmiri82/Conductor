@@ -1,0 +1,144 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Conductor folder requests",
+  "type": "object",
+  "required": ["folderId", "requests"],
+  "additionalProperties": false,
+  "properties": {
+    "folderId": { "$ref": "collection.schema.json#/definitions/id" },
+    "requests": { "$ref": "#/definitions/requests" }
+  },
+  "definitions": {
+    "requests": {
+      "description": "Use unique lowercase keys such as get-user. Preserve existing keys on rename.",
+      "type": "object",
+      "patternProperties": {
+        "^[a-z0-9]+(?:-[a-z0-9]+)*$": { "$ref": "#/definitions/request" }
+      },
+      "additionalProperties": false
+    },
+    "request": {
+      "type": "object",
+      "required": ["id", "name", "method", "url"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "collection.schema.json#/definitions/id" },
+        "name": { "$ref": "collection.schema.json#/definitions/name" },
+        "position": { "$ref": "collection.schema.json#/definitions/position" },
+        "moveGeneration": {
+          "description": "Preserve on edits. Conductor increments this on a move between groups.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 0
+        },
+        "method": {
+          "type": "string",
+          "pattern": "^[!#$%&'*+.^_`|~A-Za-z0-9-]+$",
+          "examples": ["GET", "POST", "PUT", "PATCH", "DELETE"]
+        },
+        "url": {
+          "type": "string",
+          "description": "Include enabled query parameters in the URL. Use {{variables}} and /:pathParams.",
+          "examples": ["{{baseUrl}}/users/:id?details=true"]
+        },
+        "headers": {
+          "type": "array",
+          "description": "Use references for sensitive values, including Authorization and API keys.",
+          "items": { "$ref": "#/definitions/row" }
+        },
+        "query": {
+          "type": "array",
+          "description": "Keep enabled rows aligned with the URL. Disabled rows can appear here alone.",
+          "items": { "$ref": "#/definitions/row" }
+        },
+        "pathParams": {
+          "type": "array",
+          "description": "For /:id use key id, without the colon.",
+          "items": { "$ref": "#/definitions/row" }
+        },
+        "auth": { "$ref": "collection.schema.json#/definitions/auth" },
+        "body": { "$ref": "#/definitions/body" },
+        "preRequestScript": {
+          "description": "Preserve the imported script JSON."
+        },
+        "testScript": { "description": "Preserve the imported script JSON." }
+      }
+    },
+    "row": {
+      "type": "object",
+      "required": ["key", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "key": { "type": "string" },
+        "value": { "type": "string" },
+        "enabled": { "type": "boolean", "default": true }
+      }
+    },
+    "body": {
+      "type": ["object", "null"],
+      "required": ["mode"],
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "none",
+            "raw",
+            "formdata",
+            "urlencoded",
+            "graphql",
+            "file",
+            "unsupported"
+          ]
+        },
+        "raw": {
+          "type": "string",
+          "description": "For a JSON body, serialize the inner document as a string."
+        },
+        "rawLanguage": { "type": ["string", "null"], "examples": ["json"] },
+        "formData": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["key", "value"],
+            "additionalProperties": false,
+            "properties": {
+              "key": { "type": "string" },
+              "value": { "type": "string" },
+              "enabled": { "type": "boolean", "default": true },
+              "fieldType": { "enum": ["text", "file"], "default": "text" },
+              "filePath": {
+                "type": ["string", "null"],
+                "description": "Conductor discards shared file paths. Omit this field."
+              },
+              "contentType": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "urlencoded": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/row" }
+        },
+        "graphql": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "query": { "type": "string" },
+            "variables": { "type": "string" }
+          }
+        },
+        "file": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": ["string", "null"],
+              "description": "Conductor discards shared file paths. Omit this field."
+            },
+            "contentType": { "type": ["string", "null"] }
+          }
+        }
+      }
+    }
+  }
+}

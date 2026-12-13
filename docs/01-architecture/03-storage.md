@@ -3,9 +3,11 @@ title: Storage
 description: Where Conductor keeps its data, how to change the schema without losing anyone's data, and how to run against a throwaway database.
 ---
 
-Conductor keeps everything in one SQLite database, `conductor.sqlite3`, in the
-app data directory. A schema change must upgrade
-existing databases in place.
+Local collections and workspace state live in `conductor.sqlite3` in the app
+data directory. For [linked folders](./04-repository-collections.md), the files
+own the shared definitions and private overrides. The same database caches
+each linked collection so startup can render before reading the folder.
+A schema change must upgrade existing databases in place.
 
 ## Where The Data Lives
 

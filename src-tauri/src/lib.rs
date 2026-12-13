@@ -13,12 +13,14 @@ mod storage;
 #[cfg(test)]
 mod test_server;
 
+use commands::collections::repository::live::{watch_folder, FolderChanged, FolderWatch};
 use commands::collections::{
     create_collection, create_folder, delete_collection, delete_node, export_postman_collection,
     get_collection_profile, get_collection_tree, import_postman_collection, inspect_repository,
     list_collection_stats, list_collections, move_node, open_repository,
     pick_and_import_postman_collection, preview_repository_publish, refresh_repositories,
-    refresh_repository, relink_repository, rename_collection, rename_folder, unlink_repository,
+    refresh_repository, relink_repository, rename_collection, rename_folder, request_file_path,
+    reveal_request_file, unlink_repository,
 };
 use commands::requests::{
     create_request, discard_responses, duplicate_request, get_request, get_response_body,
@@ -99,6 +101,7 @@ impl AppMenuAction {
 fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            watch_folder,
             get_workspace_state,
             set_workspace_state,
             apply_variable_changes,
@@ -137,6 +140,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             rename_collection,
             rename_environment,
             rename_folder,
+            request_file_path,
+            reveal_request_file,
             request_as_curl,
             resolve_request,
             move_node,
@@ -147,7 +152,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             save_response_body,
             send_request,
         ])
-        .events(tauri_specta::collect_events![AppMenuAction])
+        .events(tauri_specta::collect_events![AppMenuAction, FolderChanged])
         // Commands reject with the error string, matching plain `invoke`.
         .error_handling(tauri_specta::ErrorHandlingMode::Throw)
         // Positions, byte counts, and durations never approach 2^53.
@@ -199,6 +204,7 @@ pub fn run() {
             let database = Database::open(app_data_dir)?;
             let http_client = build_http_client()?;
 
+            app.manage(FolderWatch::default());
             app.manage(AppState {
                 database,
                 http_client,

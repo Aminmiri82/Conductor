@@ -106,7 +106,7 @@ export default function RepositoryCreateDialog({
           <div className="app-scroll min-h-0 space-y-4 overflow-y-auto p-4 wrap-anywhere">
             <div className="space-y-1">
               <DialogTitle className="text-sm">
-                Create repository collection
+                Create collection in folder
               </DialogTitle>
               <DialogDescription className="text-xs leading-5 text-muted-foreground">
                 <code>{root}/.conductor</code>

@@ -1,0 +1,25 @@
+{
+  "folderId": "cedba5e9-657d-47dc-9e7b-8a321133b696",
+  "requests": {
+    "get-user": {
+      "id": "c137b2ae-8d15-492b-8173-2b7658a661ae",
+      "name": "Get user",
+      "method": "GET",
+      "url": "{{baseUrl}}/users/:id?details=true",
+      "pathParams": [{ "key": "id", "value": "{{userId}}" }],
+      "headers": [{ "key": "Accept", "value": "application/json" }]
+    },
+    "create-user": {
+      "id": "45dd78f1-a53d-45a1-88c4-5c0b9a070f8f",
+      "position": 1,
+      "name": "Create user",
+      "method": "POST",
+      "url": "{{baseUrl}}/users",
+      "body": {
+        "mode": "raw",
+        "rawLanguage": "json",
+        "raw": "{\"name\": \"Alex\"}"
+      }
+    }
+  }
+}

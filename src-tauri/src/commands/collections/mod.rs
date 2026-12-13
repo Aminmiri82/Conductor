@@ -7,6 +7,7 @@ mod tree;
 pub use export::export_postman_collection;
 pub use import::{import_postman_collection, pick_and_import_postman_collection};
 pub use profile::get_collection_profile;
+pub use repository::request_file::{request_file_path, reveal_request_file};
 pub use repository::{
     inspect_repository, open_repository, preview_repository_publish, refresh_repositories,
     refresh_repository, relink_repository, unlink_repository,

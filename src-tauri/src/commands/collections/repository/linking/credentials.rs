@@ -1,13 +1,14 @@
+use super::super::files::{paths, validation};
 use std::collections::{BTreeMap, HashSet};
 
 use rusqlite::Connection;
 
 use crate::{commands::models::AuthConfig, storage::StorageError};
 
-use super::format::{self, Request};
+use super::super::files::format::Request;
 
 /// Exists only during publication. Neither preview IPC nor staged files receive the values.
-pub(super) struct Credentials {
+pub(in super::super) struct Credentials {
     reserved: HashSet<String>,
     pub values: BTreeMap<String, String>,
 }
@@ -47,10 +48,10 @@ impl Credentials {
     pub fn request(&mut self, request: &mut Request) {
         self.auth(&request.name, &request.id, &mut request.auth);
         for (index, header) in request.headers.iter_mut().enumerate() {
-            let Some(value) = format::header_credential(header) else {
+            let Some(value) = validation::header_credential(header) else {
                 continue;
             };
-            let field = format!("{}-{}", format::slug(&header.key), index + 1);
+            let field = format!("{}-{}", paths::slug(&header.key), index + 1);
             if let Some(reference) = self.extract(&request.name, &request.id, &field, value) {
                 // Preserve the original authorization scheme, casing and spacing.
                 let end = header.value.trim_end().len();
@@ -62,7 +63,7 @@ impl Credentials {
     }
 
     fn extract(&mut self, name: &str, id: &str, field: &str, value: &str) -> Option<String> {
-        if value.is_empty() || format::references_only(value) {
+        if value.is_empty() || validation::references_only(value) {
             return None;
         }
         // Resolution is single-pass. Keep references live and replace only the
@@ -94,7 +95,7 @@ impl Credentials {
         }
         let base = format!(
             "{}-{field}-{}",
-            format::slug(name),
+            paths::slug(name),
             id.get(..8).unwrap_or(id)
         );
         let mut key = base.clone();

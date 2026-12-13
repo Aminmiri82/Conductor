@@ -104,7 +104,7 @@ export function SharedVariableDialog({
             {promoting ? (
               <>
                 This writes the value of <strong>{variableKey}</strong> to a
-                shared file in your repository.
+                shared file in your linked folder.
               </>
             ) : makingPrivate ? (
               <>

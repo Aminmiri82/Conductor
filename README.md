@@ -11,6 +11,7 @@ Conductor is a desktop API client built with Tauri, React, and Rust. It aims to 
 - Keyboard-first UX with hotkeys
 - UI Themes
 - Postman collection import
+- Collections stored in ordinary folders, with live updates from editors and agents
 
 ## Install
 
@@ -33,6 +34,33 @@ that, updates install from Settings → About (Ctrl+,).
 installing the next release's `.deb`. On other distros, download the
 `.AppImage`, make it executable (`chmod +x`), and run it; it updates from
 Settings → About (Ctrl+,).
+
+## Edit Collections With An Agent
+
+Choose **Open from folder…** in Conductor to create or open a collection in
+`.conductor/`. For a collection already on this device, choose **Link to folder…**.
+Git is optional.
+
+Copy the entire [Conductor skill directory](./skills/conductor) into your
+agent's skills directory, including hidden files. For a project that uses
+`.agents/skills`, the result should be `.agents/skills/conductor/SKILL.md`.
+No CLI or MCP server is needed. Try this prompt in that project.
+
+> Use the Conductor skill to add the new users endpoints from our routes to
+> this project's linked collection. Reuse its auth and base URL. Don't send
+> any requests.
+
+For autocomplete and validation in VS Code, merge the
+[schema associations](./skills/conductor/assets/vscode-settings.json) into the
+project's `.vscode/settings.json`. These [workspace mappings](https://code.visualstudio.com/docs/languages/json#_mapping-to-a-schema-in-the-workspace)
+assume the project installation above. Adjust the schema URLs for other
+locations. Keep `$schema` out of the collection files.
+
+To try a sample, copy [the example folder](./skills/conductor/assets/example)
+to a scratch location and open the copy in Conductor. The three requests use
+loopback URLs. The Users folder expects a private `accessToken` value.
+See [linked folders](./docs/01-architecture/04-repository-collections.md) for
+sharing, private values and conflict handling.
 
 ## Getting started (development)
 

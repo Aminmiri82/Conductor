@@ -112,14 +112,14 @@ export function RequestUrlBar({
         className={`ml-2 ${
           dirty ? "bg-accent text-primary" : "text-muted-foreground"
         }`}
-        aria-label={linked ? "Save request to repository" : "Save request"}
+        aria-label={linked ? "Save request to folder" : "Save request"}
         onClick={onSave}
         title={
           saving
             ? "Saving request"
             : dirty
               ? linked
-                ? "Save to repository · Use variables for secrets"
+                ? "Save to folder · Use variables for secrets"
                 : "Unsaved changes"
               : "Saved"
         }

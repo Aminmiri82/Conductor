@@ -1,0 +1,97 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Conductor collection",
+  "type": "object",
+  "required": ["conductorFormat", "id", "name"],
+  "additionalProperties": false,
+  "properties": {
+    "conductorFormat": { "const": 2 },
+    "id": { "$ref": "#/definitions/id" },
+    "name": { "$ref": "#/definitions/name" },
+    "auth": { "$ref": "#/definitions/auth" },
+    "folders": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "required": ["id", "name"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/definitions/id" },
+          "name": { "$ref": "#/definitions/name" },
+          "parentId": {
+            "description": "ID of another folder in this manifest. Omit for a top-level folder.",
+            "anyOf": [{ "$ref": "#/definitions/id" }, { "type": "null" }]
+          },
+          "position": { "$ref": "#/definitions/position" },
+          "auth": { "$ref": "#/definitions/auth" }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "id": {
+      "description": "Stable lowercase UUID. Generate a new one only for a new entity.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "name": { "type": "string", "pattern": "\\S" },
+    "position": {
+      "description": "Order among siblings.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "default": 0
+    },
+    "credential": {
+      "description": "Use a variable reference such as {{accessToken}}. Set private values in Conductor.",
+      "type": ["string", "null"],
+      "pattern": "^\\s*(?:\\{\\{\\s*[^{}\\s][^{}]*\\}\\})*\\s*$"
+    },
+    "auth": {
+      "description": "Omit to inherit. Choose noauth to stop inheritance.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["authType"],
+          "additionalProperties": false,
+          "properties": { "authType": { "enum": ["noauth", "unsupported"] } }
+        },
+        {
+          "type": "object",
+          "required": ["authType"],
+          "additionalProperties": false,
+          "properties": {
+            "authType": { "const": "bearer" },
+            "token": { "$ref": "#/definitions/credential" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["authType"],
+          "additionalProperties": false,
+          "properties": {
+            "authType": { "const": "basic" },
+            "username": { "$ref": "#/definitions/credential" },
+            "password": { "$ref": "#/definitions/credential" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["authType"],
+          "additionalProperties": false,
+          "properties": {
+            "authType": { "const": "apikey" },
+            "key": {
+              "type": ["string", "null"],
+              "description": "Header or query parameter name."
+            },
+            "value": { "$ref": "#/definitions/credential" },
+            "addTo": { "enum": ["header", "query", null] }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Conductor shared variables",
+  "description": "A string is a public default. Use null to require a private value.",
+  "type": "object",
+  "propertyNames": { "$ref": "#/definitions/key" },
+  "additionalProperties": { "type": ["string", "null"] },
+  "definitions": {
+    "key": {
+      "type": "string",
+      "description": "Use a nonempty, trimmed key without control characters.",
+      "pattern": "^(?!.*[\\u0000-\\u001f\\u007f-\\u009f])\\S(?:.*\\S)?$"
+    }
+  }
+}

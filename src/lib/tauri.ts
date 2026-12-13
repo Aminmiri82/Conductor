@@ -37,6 +37,7 @@ export const api = {
   openRepository: commands.openRepository,
   previewRepositoryPublish: commands.previewRepositoryPublish,
   relinkRepository: commands.relinkRepository,
+  watchFolder: commands.watchFolder,
   refreshRepository: commands.refreshRepository,
   refreshRepositories: commands.refreshRepositories,
   saveRepositoryRequestAsNew: commands.saveRepositoryRequestAsNew,
@@ -44,6 +45,8 @@ export const api = {
   renameCollection: commands.renameCollection,
   getCollectionProfile: commands.getCollectionProfile,
   getRequest: commands.getRequest,
+  requestFilePath: commands.requestFilePath,
+  revealRequestFile: commands.revealRequestFile,
   createRequest: commands.createRequest,
   createFolder: commands.createFolder,
   duplicateRequest: (requestId: string) =>
