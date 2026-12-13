@@ -10,17 +10,10 @@ fn refresh_reports_a_duplicate_shared_key_and_keeps_its_last_good_value() {
     let path = root
         .0
         .join(".conductor/variables/environments/development.json");
-    let id_on_disk = remote_id(&id);
-    fs::write(
-        &path,
-        format!(r#"{{"$id":"{id_on_disk}","$name":"Development","baseUrl":"/original"}}"#),
-    )
-    .unwrap();
+    fs::write(&path, br#"{"baseUrl":"/original"}"#).unwrap();
     refresh_all(&mut connection).unwrap();
 
-    let duplicate = format!(
-        r#"{{"$id":"{id_on_disk}","$name":"Development","baseUrl":"/first","base\u0055rl":"/second"}}"#
-    );
+    let duplicate = r#"{"baseUrl":"/first","base\u0055rl":"/second"}"#.to_owned();
     fs::write(&path, &duplicate).unwrap();
     let refresh = refresh_all(&mut connection).unwrap();
     let issue = refresh.collections.as_ref().unwrap()[0]

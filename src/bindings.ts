@@ -9,10 +9,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	getWorkspaceState: (key: string) => __TAURI_INVOKE<FrontendJson | null>("get_workspace_state", { key }),
 	setWorkspaceState: (key: string, value: FrontendJson) => __TAURI_INVOKE<null>("set_workspace_state", { key, value }),
-	/**
-	 *  Linked edits replace one .local.json file per scope. Other scopes use the
-	 *  SQLite transaction.
-	 */
+	/**  Linked edits keep values local and declare new keys in shared scopes. */
 	applyVariableChanges: (changes: VariableChange[]) => __TAURI_INVOKE<boolean>("apply_variable_changes", { changes }),
 	/**
 	 *  Creates an empty collection, so a new user can start without a Postman file.
@@ -55,22 +52,24 @@ export const commands = {
 	 *  for the perf harness and agents, which seed data from a known path.
 	 */
 	importPostmanCollection: (path: string) => __TAURI_INVOKE<ImportedCollection>("import_postman_collection", { path }),
-	inspectRepository: (root: string) => __TAURI_INVOKE<boolean>("inspect_repository", { root }),
+	inspectRepository: (root: string) => __TAURI_INVOKE<[string, string] | null>("inspect_repository", { root }),
 	openRepository: (root: string, action: RepositoryOpen) => __TAURI_INVOKE<ImportedCollection>("open_repository", { root, action }),
 	previewRepositoryPublish: (sourceCollectionId: string) => __TAURI_INVOKE<RepositoryPublishScope[]>("preview_repository_publish", { sourceCollectionId }),
 	previewVariableShare: (target: VariableTarget, key: string) => __TAURI_INVOKE<SharePreview>("preview_variable_share", { target, key }),
 	refreshRepositories: (linkedCollections: CollectionSummary[]) => __TAURI_INVOKE<RepositoryRefresh>("refresh_repositories", { linkedCollections }),
-	relinkRepository: (collectionId: string, root: string) => __TAURI_INVOKE<CollectionSummary[]>("relink_repository", { collectionId, root }),
+	refreshRepository: (collectionId: string, previousIssue: string | null, previouslyCached: boolean) => __TAURI_INVOKE<RepositoryRefresh>("refresh_repository", { collectionId, previousIssue, previouslyCached }),
+	relinkRepository: (collectionId: string, root: string) => __TAURI_INVOKE<RepositoryRefresh>("relink_repository", { collectionId, root }),
 	unlinkRepository: (collectionId: string, deleteFromRoot: string | null) => __TAURI_INVOKE<[ImportedCollection, string | null]>("unlink_repository", { collectionId, deleteFromRoot }),
 	saveRepositoryRequestAsNew: (request: RequestDetail) => __TAURI_INVOKE<CreateRequestResult>("save_repository_request_as_new", { request }),
 	listCollectionStats: () => __TAURI_INVOKE<CollectionStats[]>("list_collection_stats"),
 	listCollections: () => __TAURI_INVOKE<CollectionSummary[]>("list_collections"),
 	listEnvironments: () => __TAURI_INVOKE<EnvironmentSummary[]>("list_environments"),
 	listVariables: (target: VariableTarget) => __TAURI_INVOKE<VariableEntry[]>("list_variables", { target }),
+	requestVariables: (collectionId: string, environmentId: string | null, keys: string[]) => __TAURI_INVOKE<ScopedVariables>("request_variables", { collectionId, environmentId, keys }),
 	/**  `None` when the user cancels the dialog. */
 	pickAndImportPostmanCollection: () => __TAURI_INVOKE<ImportedCollection | null>("pick_and_import_postman_collection"),
 	renameCollection: (collectionId: string, name: string) => __TAURI_INVOKE<CollectionSummary[]>("rename_collection", { collectionId, name }),
-	renameEnvironment: (input: RenameEnvironmentInput) => __TAURI_INVOKE<null>("rename_environment", { input }),
+	renameEnvironment: (input: RenameEnvironmentInput) => __TAURI_INVOKE<string>("rename_environment", { input }),
 	/**
 	 *  Renames a folder. Requests are renamed by saving the request, since their
 	 *  name lives on the request row too.
@@ -309,7 +308,7 @@ export type MoveNodeInput = {
 	position: number,
 };
 
-export type PrivateEnvironmentAction = { kind: "create"; collectionId: string; name: string } | { kind: "copy"; environmentId: string; name: string } | { kind: "share"; environmentId: string; name: string; values: { [key in string]: string } } | { kind: "move"; environmentId: string } | { kind: "rename"; environmentId: string; name: string } | { kind: "delete"; environmentId: string };
+export type PrivateEnvironmentAction = { kind: "create"; collectionId: string; name: string } | { kind: "copy"; environmentId: string; name: string } | { kind: "share"; environmentId: string; keys: string[]; name: string; values: { [key in string]: string } } | { kind: "move"; environmentId: string } | { kind: "rename"; environmentId: string; name: string } | { kind: "delete"; environmentId: string };
 
 export type RenameEnvironmentInput = {
 	environmentId: string,
@@ -322,13 +321,13 @@ export type RepositoryLink = {
 	issue: string | null,
 };
 
-export type RepositoryOpen = { kind: "open" } | { kind: "create" } | { kind: "link"; source: string; preview: RepositoryPublishScope[] } | { kind: "copy"; source: string; preview: RepositoryPublishScope[] };
+export type RepositoryOpen = { kind: "open" } | { kind: "create" } | { kind: "adopt"; source: string; manifest: string } | { kind: "link"; source: string; preview: RepositoryPublishScope[] } | { kind: "copy"; source: string; preview: RepositoryPublishScope[] };
 
 export type RepositoryPublishScope = {
 	environmentId: string | null,
 	name: string,
 	sharedKeys: string[],
-	secretKeys: string[],
+	inlineKeys: string[],
 	path: string,
 	privateEnvironment: boolean,
 	enabledKeys: string[],
@@ -410,6 +409,12 @@ export type SaveResponseBodyInput = {
 	path: string,
 };
 
+export type ScopedVariables = {
+	global: VariableEntry[],
+	collection: VariableEntry[],
+	environment: VariableEntry[],
+};
+
 export type SendRequestInput = {
 	request: RequestDetail,
 	environmentId?: string | null,
@@ -440,7 +445,7 @@ export type SharePreview = {
 	sensitive: boolean,
 };
 
-export type SharedVariableChange = { kind: "value"; previous: string; value: string } | { kind: "requiredSecret" } | { kind: "makeShared"; preview: SharePreview } | { kind: "makePrivate"; previous: string };
+export type SharedVariableChange = { kind: "value"; previous: string; value: string } | { kind: "requiredSecret" } | { kind: "makeShared"; preview: SharePreview } | { kind: "makePrivate"; previous: string } | { kind: "remove"; previous: string };
 
 /**
  *  What one editor changed in one target: keys to set and keys to remove.

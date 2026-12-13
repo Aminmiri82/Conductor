@@ -379,6 +379,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "indexmap 2.14.2",
  "reqwest",
  "rusqlite",
  "rustls",

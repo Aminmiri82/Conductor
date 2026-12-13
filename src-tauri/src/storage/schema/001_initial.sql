@@ -162,6 +162,7 @@ CREATE TABLE IF NOT EXISTS repository_variables (
     local INTEGER NOT NULL,
     shared_value TEXT,
     required_secret INTEGER NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
     local_required INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (collection_id, scope_id, key)
 ) WITHOUT ROWID;

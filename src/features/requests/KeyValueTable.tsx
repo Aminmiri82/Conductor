@@ -29,16 +29,17 @@ export function KeyValueTable({
   }
 
   return (
-    <TableFrame className="bg-[var(--app-panel-2)]">
-      <HeaderRow columns={columns} className="app-mono h-8">
+    <TableFrame>
+      <HeaderRow columns={columns}>
         <div />
-        <div>Key</div>
-        <div>Value</div>
+        <div className="px-2.5">Key</div>
+        <div className="px-2.5">Value</div>
         <div />
       </HeaderRow>
       {rows.map((row, index) => (
         <Row key={index} columns={columns}>
           <CheckboxCell
+            label="Enable row"
             checked={row.enabled ?? true}
             onChange={(enabled) => update(index, { enabled })}
           />
@@ -52,7 +53,7 @@ export function KeyValueTable({
             placeholder="Value"
             onChange={(event) => update(index, { value: event.target.value })}
           />
-          <RemoveButton onClick={() => remove(index)} />
+          <RemoveButton title="Remove row" onClick={() => remove(index)} />
         </Row>
       ))}
       <AddRowButton

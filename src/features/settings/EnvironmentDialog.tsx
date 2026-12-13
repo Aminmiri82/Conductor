@@ -14,7 +14,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/tauri";
-import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
+import {
+  refreshAfterAction,
+  useWorkspaceStore,
+} from "@/features/workspace/workspaceStore";
 import { requireVariableSave } from "@/features/variables/autosave";
 import { reviewedEnvironmentValues } from "@/features/variables/variableChanges";
 import { useVariableMasks } from "@/features/variables/variableMasks";
@@ -64,15 +67,16 @@ export function EnvironmentDialog({
       const label = name.trim();
       let id: string;
       if (sharing) {
-        id = await changePrivateEnvironment({
+        id = await changePrivateEnvironment(collectionId, {
           kind: "share",
           environmentId: mode.source.id,
           name: mode.source.name,
+          keys: eligible.map((v) => v.key.trim()),
           values: reviewed,
         });
       } else if (copying) {
         id = local
-          ? await changePrivateEnvironment({
+          ? await changePrivateEnvironment(collectionId, {
               kind: "copy",
               environmentId: mode.source.id,
               name: label,
@@ -80,13 +84,15 @@ export function EnvironmentDialog({
           : await api.duplicateEnvironment(mode.source.id, label);
       } else {
         id = local
-          ? await changePrivateEnvironment({
+          ? await changePrivateEnvironment(collectionId, {
               kind: "create",
               collectionId,
               name: label,
             })
           : await api.createEnvironment(collectionId, label);
       }
+      if (!local && !sharing)
+        await useWorkspaceStore.getState().loadEnvironments();
       await onSaved(id);
       onClose();
     } catch (e) {
@@ -102,6 +108,7 @@ export function EnvironmentDialog({
       }}
     >
       <DialogContent
+        {...(!sharing && { "aria-describedby": undefined })}
         className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-md"
         onOpenAutoFocus={(event) => {
           if (!nameInput.current) return;
@@ -127,13 +134,12 @@ export function EnvironmentDialog({
                 ? "Duplicate environment"
                 : "New environment"}
           </DialogTitle>
-          <DialogDescription>
-            {sharing
-              ? "The environment name and checked values will be visible in Git. Other values stay private."
-              : copying
-                ? "Choose a name for the copy. The original stays unchanged."
-                : "Choose where this environment belongs."}
-          </DialogDescription>
+          {sharing && (
+            <DialogDescription>
+              All variable names will be public. Checked values become public
+              and enabled, even if masked.
+            </DialogDescription>
+          )}
         </DialogHeader>
         {!sharing && !(copying && mode.source.privateFile) ? (
           <div className="flex">
@@ -163,6 +169,7 @@ export function EnvironmentDialog({
                 >
                   <input
                     type="checkbox"
+                    className="size-3.5 shrink-0 accent-primary"
                     disabled={saving}
                     checked={selected.has(v.key)}
                     onChange={(event) => {
@@ -172,7 +179,7 @@ export function EnvironmentDialog({
                       setSelected(next);
                     }}
                   />
-                  <span className="min-w-0 break-all">
+                  <span className="app-mono min-w-0 wrap-anywhere">
                     {v.key}
                     <span className="block text-[var(--app-dim)]">
                       {isMasked(
@@ -187,11 +194,6 @@ export function EnvironmentDialog({
                   </span>
                 </label>
               ))}
-              <p className="mt-2 text-[var(--app-dim)]">
-                Checked values become enabled, readable defaults in Git,
-                including masked values. Leave everything unchecked to share
-                only the name.
-              </p>
             </div>
           ) : (
             <>
@@ -202,19 +204,21 @@ export function EnvironmentDialog({
                 value={name}
                 onChange={(event) => setName(event.target.value)}
               />
-              <p className="text-xs text-[var(--app-dim)]">
-                {local
-                  ? "The name and all values stay in a Git-ignored .local.json file."
-                  : copying
-                    ? "Public defaults and required keys go in Git. Your overrides stay private."
-                    : "The name goes in Git. Values stay private until you publish them."}
-              </p>
+              {!local && (
+                <p className="text-xs text-[var(--app-dim)]">
+                  {copying
+                    ? "Copies public values. Your overrides stay private."
+                    : "Only the name is public."}
+                </p>
+              )}
             </>
           )}
           {!reviewed && (
-            <div role="alert" className="text-xs text-destructive">
-              A checked value changed. Review the current values before
-              publishing.
+            <div
+              role="alert"
+              className="grid justify-items-start gap-2 text-xs text-destructive"
+            >
+              A selected value changed. Review your selection.
               <Button
                 type="button"
                 size="sm"
@@ -245,7 +249,11 @@ export function EnvironmentDialog({
             >
               {sharing
                 ? "Make public"
-                : `Create ${visibility} ${copying ? "copy" : "environment"}`}
+                : copying
+                  ? mode.source.privateFile
+                    ? "Create private copy"
+                    : "Create copy"
+                  : "Create"}
             </Button>
           </div>
         </form>
@@ -257,11 +265,12 @@ export function EnvironmentDialog({
 // A file operation can partially complete before an error. Process queued
 // changes in either case so the UI shows what actually reached disk.
 export async function changePrivateEnvironment(
+  collectionId: string,
   action: PrivateEnvironmentAction,
 ) {
   try {
     return await api.privateEnvironment(action);
   } finally {
-    await useWorkspaceStore.getState().refreshRepositories();
+    await refreshAfterAction(collectionId, true);
   }
 }

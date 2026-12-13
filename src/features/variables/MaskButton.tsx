@@ -15,13 +15,13 @@ export function MaskButton({
     <Button
       variant="ghost"
       size="icon"
-      className="size-6 shrink-0 text-[var(--app-dim)]"
+      className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
       title={label + " on this device"}
       aria-label={label + " for " + name}
       disabled={!name}
       onClick={() => onChange(!masked)}
     >
-      {masked ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+      {masked ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
     </Button>
   );
 }

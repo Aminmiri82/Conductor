@@ -19,8 +19,6 @@ use super::{
 
 pub(super) const MANIFEST: &str = "collection.json";
 
-#[derive(Serialize)]
-#[serde(untagged)]
 pub(super) enum Entity {
     Manifest(Manifest),
     Request(Box<Request>),
@@ -28,6 +26,18 @@ pub(super) enum Entity {
 }
 
 impl Entity {
+    pub(super) fn encode(&self) -> Result<Vec<u8>, StorageError> {
+        match self {
+            Self::Manifest(item) => format::encode(item),
+            Self::Request(item) => format::encode(item),
+            Self::Environment(item) => format::encode(&format::shared_map(
+                &item.values,
+                &item.secrets,
+                &item.order,
+            )),
+        }
+    }
+
     pub(super) fn kind(&self) -> &'static str {
         match self {
             Self::Manifest(_) => "manifest",
@@ -414,6 +424,7 @@ pub(super) fn project(
         folders: Vec::new(),
         values: shared.values,
         secrets: shared.secrets,
+        order: shared.order,
     };
 
     let mut files = Files::new();
@@ -500,6 +511,7 @@ pub(super) fn project(
             name: row.get(1)?,
             values: shared.values,
             secrets: shared.secrets,
+            order: shared.order,
         };
         format::validate_environment(&environment)?;
         let path = if let Some(path) = row.get::<_, Option<String>>(2)? {
@@ -529,7 +541,7 @@ pub(super) fn put_request(files: &mut Files, request: Request) -> Result<(), Sto
 }
 
 pub(super) fn put(files: &mut Files, path: String, entity: Entity) -> Result<(), StorageError> {
-    let contents = format::encode(&entity)?;
+    let contents = entity.encode()?;
     files.insert(path, File { contents, entity });
     Ok(())
 }
@@ -652,7 +664,7 @@ pub(super) fn apply(
                     )
                 }) =>
             {
-                // Keep the identity of a hand-authored file without $id when
+                // Keep the identity of the environment when
                 // switching to a branch that does not contain its path.
                 tx.execute(
                     "UPDATE environments SET archived = 1, archived_path = ? WHERE id = ?",

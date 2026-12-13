@@ -1,5 +1,13 @@
 import { useRef } from "react";
-import { X } from "lucide-react";
+import {
+  Info,
+  Keyboard,
+  Library,
+  Palette,
+  Variable,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -13,12 +21,12 @@ import { navigateOptions } from "./SettingsParts";
 import { ShortcutsPane } from "./ShortcutsPane";
 import { VariablesPane } from "./VariablesPane";
 
-const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
-  { id: "appearance", label: "Appearance" },
-  { id: "collections", label: "Collections" },
-  { id: "variables", label: "Variables" },
-  { id: "shortcuts", label: "Shortcuts" },
-  { id: "about", label: "About" },
+const SETTINGS_TABS: { id: SettingsTab; label: string; icon: LucideIcon }[] = [
+  { id: "appearance", label: "Appearance", icon: Palette },
+  { id: "collections", label: "Collections", icon: Library },
+  { id: "variables", label: "Variables", icon: Variable },
+  { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
+  { id: "about", label: "About", icon: Info },
 ];
 
 export function AppSettings({
@@ -52,7 +60,6 @@ export function AppSettings({
         data-settings=""
         showCloseButton={false}
         aria-describedby={undefined}
-        overlayClassName="bg-black/45 supports-backdrop-filter:backdrop-blur-sm"
         // An inline edit (renaming an environment) uses Escape to cancel
         // itself rather than close the dialog.
         onEscapeKeyDown={(event) => {
@@ -86,10 +93,10 @@ export function AppSettings({
             target?.focus();
           }
         }}
-        className="flex h-[min(672px,92vh)] w-[min(1008px,96vw)] max-w-none min-w-0 flex-col gap-0 overflow-hidden border border-[var(--app-line)] bg-[var(--app-bg)] p-0 text-base shadow-[0_30px_80px_rgba(0,0,0,.6)] ring-0 sm:max-w-none"
+        className="flex h-[min(672px,92vh)] w-[min(1008px,96vw)] max-w-none min-w-0 flex-col gap-0 overflow-hidden border border-[var(--app-line)] bg-[var(--app-bg)] p-0 text-sm ring-0 sm:max-w-none"
         style={{ borderRadius: "var(--app-radius-lg)" }}
       >
-        <div className="flex h-11 shrink-0 items-center gap-3 border-b border-[var(--app-line)] bg-[var(--app-panel)] px-3">
+        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-[var(--app-line)] bg-[var(--app-panel)] pr-2 pl-4">
           <DialogTitle className="font-[family-name:inherit] text-sm font-semibold">
             Settings
           </DialogTitle>
@@ -104,28 +111,30 @@ export function AppSettings({
             aria-label="Close settings"
             onClick={() => onOpenChange(false)}
           >
-            <X className="size-3.5" />
+            <X />
           </Button>
         </div>
         <div className="flex min-h-0 flex-1">
           <nav
             onKeyDown={navigateOptions}
-            className="w-[clamp(136px,16vw,208px)] shrink-0 border-r border-[var(--app-line)] bg-[var(--app-panel)] p-2"
+            className="w-[clamp(152px,16vw,184px)] shrink-0 overflow-y-auto border-r border-[var(--app-line)] bg-[var(--app-panel)] p-2"
           >
             {SETTINGS_TABS.map((item) => (
               <button
                 key={item.id}
                 ref={tab === item.id ? selectedTab : undefined}
                 className={cn(
-                  "mb-1 flex h-8 w-full items-center px-2.5 text-left text-xs font-medium text-[var(--app-dim)] hover:bg-[var(--app-panel-2)] hover:text-[var(--app-text)]",
-                  tab === item.id &&
-                    "border border-[color-mix(in_oklab,var(--app-accent)_28%,transparent)] bg-[color-mix(in_oklab,var(--app-accent)_14%,transparent)] text-[var(--app-text)]",
+                  "mb-1 flex h-8 w-full items-center gap-2 px-2 text-left text-sm font-medium",
+                  tab === item.id
+                    ? "bg-foreground/8 text-foreground shadow-[inset_2px_0_var(--app-accent)] [&_svg]:text-primary"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
                 style={{ borderRadius: "var(--app-radius)" }}
                 tabIndex={tab === item.id ? 0 : -1}
                 aria-current={tab === item.id ? "page" : undefined}
                 onClick={() => onTabChange(item.id)}
               >
+                <item.icon className="size-4 shrink-0" />
                 {item.label}
               </button>
             ))}

@@ -16,6 +16,7 @@ type ConflictAction = "reload" | "keep" | "save-as-new";
 
 let pendingTree: string | undefined;
 
+// Send and save can skip their follow-up preview when this refresh requested one.
 export async function applyRepositoryRefresh({
   collections,
   changedRequests,
@@ -37,7 +38,7 @@ export async function applyRepositoryRefresh({
       return { repositoryCollectionVersions: versions };
     });
   }
-  if (!collectionId || get().activeCollectionId !== collectionId) return;
+  if (!collectionId || get().activeCollectionId !== collectionId) return false;
   const treeChanged = changedCollectionIds.includes(collectionId);
   const variablesChanged = changedVariableCollectionIds.includes(collectionId);
   const selectedEnvironmentChanged =
@@ -57,7 +58,7 @@ export async function applyRepositoryRefresh({
     } catch (error) {
       if (get().activeCollectionId === collectionId) get().setError(error);
     }
-    if (get().activeCollectionId !== collectionId) return;
+    if (get().activeCollectionId !== collectionId) return false;
     // If both reads raced local edits, use the next refresh to catch up.
     pendingTree = tree ? undefined : collectionId;
   } else if (
@@ -65,7 +66,7 @@ export async function applyRepositoryRefresh({
     !selectedEnvironmentChanged &&
     !(environmentId && changedEnvironmentIds.includes(environmentId))
   ) {
-    return;
+    return false;
   }
 
   const current = get();
@@ -78,15 +79,19 @@ export async function applyRepositoryRefresh({
   useResponseStore.getState().removeMany(closed);
   set({ tabs, ...(tree ? { tree } : {}) });
   const active = current.activeRequestId;
-  if (!active) return;
+  if (!active) return false;
   const activeTab = tabs.find((tab) => tab.requestId === active);
   if (invalidate.includes(active)) {
     const next = activeTab ?? tabs[0];
-    if (next) await current.selectRequest(next.requestId);
-    else set({ activeRequestId: undefined });
+    if (!next) {
+      set({ activeRequestId: undefined });
+      return false;
+    }
+    await current.selectRequest(next.requestId);
   } else {
     await current.resolveActiveRequest();
   }
+  return true;
 }
 
 async function readUnchangedTree(collectionId: string) {

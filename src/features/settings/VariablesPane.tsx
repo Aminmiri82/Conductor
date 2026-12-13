@@ -1,4 +1,4 @@
-import { collectionLabel } from "@/features/collections/storageLocation";
+import { RepositoryIcon } from "@/features/collections/RepositoryIcon";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import {
   type ChangeEvent,
@@ -22,6 +22,7 @@ import {
 import {
   CellInput,
   CheckboxCell,
+  HeaderRow,
   Row,
   TableFrame,
 } from "@/components/EditableTable";
@@ -75,6 +76,7 @@ import {
 } from "@/features/variables/VariableActions";
 import { VariableOrigin } from "@/features/variables/VariableOrigin";
 import {
+  refreshAfterAction,
   useActiveEnvironment,
   useWorkspaceStore,
 } from "@/features/workspace/workspaceStore";
@@ -88,9 +90,6 @@ import {
 
 const pickerClass =
   "h-8 w-44 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs";
-
-const outlineButton =
-  "h-8 gap-1.5 border border-[var(--app-line)] px-2.5 text-xs text-[var(--app-dim)]";
 
 /**
  * The table being edited: what is stored for its target (`saved`) and what
@@ -164,12 +163,6 @@ export function VariablesPane({
   const selectedEnvironmentId = selectedEnvironment?.id ?? "";
   const privateFile =
     scope === "environment" ? selectedEnvironment?.privateFile : undefined;
-  const sharedFile =
-    scope === "collection"
-      ? "variables/collection/collection.json"
-      : selectedEnvironment?.sharedFile;
-  const localFile =
-    privateFile ?? sharedFile?.replace(/\.json$/, ".local.json");
   const [dialog, setDialog] = useState<EnvironmentDialogMode>();
   const [moving, setMoving] = useState(false);
   const repositoryBacked = linked && scope !== "global";
@@ -308,18 +301,19 @@ export function VariablesPane({
     };
   }, [flush, repositoryVersion, target]);
 
-  function edit(rows: VariableEntry[], when: "typing" | "now") {
+  function edit(rows: VariableEntry[], when: "typing" | "now" | "blur") {
     setVariables(rows);
     if (!session.current) return;
     session.current.rows = rows;
     if (when === "now") void flush();
-    else session.current.autosaver.schedule();
+    else if (when === "typing") session.current.autosaver.schedule();
+    else session.current.autosaver.cancel();
   }
 
   function updateVariable(
     index: number,
     patch: Partial<VariableEntry>,
-    when: "typing" | "now",
+    when: "typing" | "now" | "blur",
   ) {
     const rows = session.current?.rows ?? variables;
     edit(
@@ -333,12 +327,7 @@ export function VariablesPane({
   function removeVariable(index: number, refocus = false) {
     const rows = session.current?.rows ?? variables;
     const row = rows[index];
-    if (
-      !row ||
-      row.presentation?.removal === "none" ||
-      (row.origin === "missingSecret" && !row.value)
-    )
-      return;
+    if (!row || row.presentation?.removal === "none") return;
     if (refocus && rows.length > 1) {
       focusRow.current = Math.min(index, rows.length - 2);
     }
@@ -491,6 +480,16 @@ export function VariablesPane({
     setRenaming({ environmentId, at });
   }
 
+  // Moving or renaming files changes the device preference key.
+  function keepMaskedValues(from: string, to: string, rows: VariableEntry[]) {
+    const source = { scope: "environment", environmentId: from } as const;
+    for (const row of rows) {
+      if (isMasked(source, row.key, row.sensitive)) {
+        setMasked({ scope: "environment", environmentId: to }, row.key, true);
+      }
+    }
+  }
+
   async function finishRename(environmentId: string, draft: string | null) {
     // A field that closes because another rename started (a new environment
     // made while this one was being named) must not end that one.
@@ -501,13 +500,30 @@ export function VariablesPane({
     const current = environments.find((e) => e.id === environmentId)?.name;
     if (!name || name === current) return;
     try {
+      await requireVariableSave(flush);
+      let renamedId: string;
       try {
-        await api.renameEnvironment(environmentId, name);
+        renamedId = await api.renameEnvironment(environmentId, name);
+        if (renamedId !== environmentId) {
+          const rows =
+            selectedEnvironmentId === environmentId
+              ? variables
+              : await api.listVariables({
+                  scope: "environment",
+                  environmentId: renamedId,
+                });
+          keepMaskedValues(environmentId, renamedId, rows);
+        }
       } finally {
-        if (environments.find((row) => row.id === environmentId)?.privateFile)
-          await useWorkspaceStore.getState().refreshRepositories();
+        if (linked) await refreshAfterAction(selectedCollectionId, true);
       }
-      await loadEnvironments();
+      if (!linked) await loadEnvironments();
+      if (renamedId !== environmentId) {
+        if (selectedEnvironmentId === environmentId)
+          chooseEnvironment(renamedId);
+        if (activeEnvironmentId === environmentId)
+          await selectEnvironment(selectedCollectionId, renamedId);
+      }
     } catch (error) {
       useWorkspaceStore.getState().setError(error);
     }
@@ -533,7 +549,6 @@ export function VariablesPane({
   }
 
   async function showEnvironment(id: string, replace = false) {
-    await loadEnvironments();
     chooseEnvironment(id);
     if (replace && activeEnvironmentId === selectedEnvironmentId)
       await selectEnvironment(selectedCollectionId, id);
@@ -545,19 +560,18 @@ export function VariablesPane({
     try {
       if (
         !(await confirm(
-          `Make “${selectedEnvironment.name}” private? Conductor will save your current values in ${localFile} and remove ${sharedFile}. Committing the deletion removes it for teammates. Earlier values remain in Git history.`,
+          `Make “${selectedEnvironment.name}” private? You’ll keep your values. Teammates lose this environment when they pull. Git history won’t change.`,
           { kind: "warning", okLabel: "Make private", cancelLabel: "Cancel" },
         ))
       )
         return;
       await requireVariableSave(flush);
-      await showEnvironment(
-        await changePrivateEnvironment({
-          kind: "move",
-          environmentId: selectedEnvironment.id,
-        }),
-        true,
-      );
+      const id = await changePrivateEnvironment(selectedCollectionId, {
+        kind: "move",
+        environmentId: selectedEnvironment.id,
+      });
+      keepMaskedValues(selectedEnvironment.id, id, variables);
+      await showEnvironment(id, true);
     } catch (error) {
       useWorkspaceStore.getState().setError(error);
     } finally {
@@ -601,11 +615,11 @@ export function VariablesPane({
       environments.find((e) => e.id === deletedId) ?? {};
     const confirmed = await confirm(
       file
-        ? `Delete .conductor/${file}? This deletes its local values.`
+        ? `Delete private environment “${name}” and its values?`
         : linked
-          ? `Remove environment "${name}" from the repository? Any remaining local file becomes a private environment.`
-          : `Delete environment "${name}"?`,
-      { kind: "warning" },
+          ? `Delete “${name}” from the repository and its private values from this device?`
+          : `Delete environment “${name}”?`,
+      { kind: "warning", okLabel: "Delete", cancelLabel: "Cancel" },
     );
     if (!confirmed) return;
     try {
@@ -613,9 +627,9 @@ export function VariablesPane({
       try {
         await api.deleteEnvironment(deletedId);
       } finally {
-        if (file) await useWorkspaceStore.getState().refreshRepositories();
+        if (linked) await refreshAfterAction(selectedCollectionId, true);
       }
-      await loadEnvironments();
+      if (!linked) await loadEnvironments();
       // Deleting the active environment leaves the collection with none
       // active rather than activating another one.
       if (deletedId === activeEnvironmentId) {
@@ -627,40 +641,36 @@ export function VariablesPane({
   }
 
   const duplicates = duplicateKeys(variables);
-  const collectionNames = useMemo(() => {
-    const groups = new Map<string, typeof collections>();
-    for (const item of collections) {
-      const group = groups.get(item.name);
-      if (group) group.push(item);
-      else groups.set(item.name, [item]);
-    }
-    const names = new Map<string, string>();
-    for (const group of groups.values()) {
-      for (const item of group)
-        names.set(item.id, collectionLabel(item, group));
-    }
-    return names;
-  }, [collections]);
-  const selectedCollectionName = collectionNames.get(selectedCollectionId);
+  const selectedCollectionName = selectedCollection?.name;
 
   const newVariableButton = (
     <Button
       variant="ghost"
-      className="h-7 shrink-0 gap-1 border border-[var(--app-line)] px-2 text-xs text-[var(--app-dim)]"
+      className="h-7 shrink-0 gap-1 border border-input px-2 text-xs text-foreground/85"
       title="New variable (⌘N)"
       aria-label="New variable"
       onClick={addVariable}
     >
-      <Plus className="size-3.5" /> Variable <Kbd>⌘N</Kbd>
+      <Plus className="size-4" /> Variable <Kbd>⌘N</Kbd>
     </Button>
   );
 
   const table = target ? (
     <TableFrame className="bg-[var(--app-panel)]">
       <div
-        className="grid grid-cols-[24px_minmax(0,.8fr)_minmax(0,1.4fr)_auto]"
+        className="grid min-w-72 grid-cols-[24px_minmax(0,.8fr)_minmax(0,1.4fr)_auto]"
         onBlur={() => void flush()}
       >
+        {variables.length > 0 && (
+          <HeaderRow columns="grid-cols-subgrid" className="col-span-full">
+            <span>
+              <span className="sr-only">Enabled</span>
+            </span>
+            <span className="px-2">Key</span>
+            <span className="px-2">Value</span>
+            <span />
+          </HeaderRow>
+        )}
         {variables.map((variable, index) => {
           const duplicate = duplicates.has(variable.key.trim());
           const masked = isMasked(
@@ -674,7 +684,7 @@ export function VariablesPane({
             <Row
               key={index}
               columns="grid-cols-subgrid"
-              className="col-span-full focus-within:bg-[var(--app-panel-2)] hover:bg-[var(--app-panel-2)]"
+              className="col-span-full"
             >
               {unfilled ? (
                 <div />
@@ -704,7 +714,11 @@ export function VariablesPane({
                 }
                 readOnly={variable.presentation?.fixedKey}
                 onChange={(event) =>
-                  updateVariable(index, { key: event.target.value }, "typing")
+                  updateVariable(
+                    index,
+                    { key: event.target.value },
+                    repositoryBacked ? "blur" : "typing",
+                  )
                 }
               />
               <div className="min-w-0">
@@ -725,7 +739,7 @@ export function VariablesPane({
                   }
                   placeholder={
                     missingSecret
-                      ? "Enter required secret"
+                      ? "Enter private value"
                       : repositoryBacked
                         ? "Private value"
                         : "Value"
@@ -743,7 +757,7 @@ export function VariablesPane({
                 />
                 {variable.origin ? (
                   <div className="-mt-1 px-2 pb-1 leading-none">
-                    <VariableOrigin origin={variable.origin} />
+                    <VariableOrigin variable={variable} />
                   </div>
                 ) : null}
               </div>
@@ -768,8 +782,8 @@ export function VariablesPane({
         })}
       </div>
       {variables.length ? null : (
-        <div className="flex h-9 items-center px-3 text-xs text-[var(--app-dim)]">
-          No variables yet. Press <Kbd>⌘N</Kbd> to add one.
+        <div className="px-3 py-8 text-center text-xs text-muted-foreground">
+          No variables
         </div>
       )}
     </TableFrame>
@@ -777,10 +791,7 @@ export function VariablesPane({
 
   return (
     <div>
-      <SectionTitle
-        title="Variables"
-        sub="Environment overrides collection, then globals. Masking only changes what you see on this device."
-      />
+      <SectionTitle title="Variables" />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Segmented
           value={scope}
@@ -807,9 +818,8 @@ export function VariablesPane({
             <SelectContent>
               {collections.map((collection) => (
                 <SelectItem key={collection.id} value={collection.id}>
-                  <span className="truncate">
-                    {collectionNames.get(collection.id)}
-                  </span>
+                  {collection.repository && <RepositoryIcon />}
+                  <span className="truncate">{collection.name}</span>
                 </SelectItem>
               ))}
             </SelectContent>
@@ -834,15 +844,6 @@ export function VariablesPane({
         <p role="alert" className="mb-3 text-xs text-destructive">
           {saveError}
         </p>
-      ) : null}
-      {repositoryBacked && target ? (
-        <div
-          className="mb-3 truncate text-xs text-[var(--app-dim)]"
-          title={`.conductor/${localFile}`}
-        >
-          {privateFile ? "Private environment" : "Private edits"} ·{" "}
-          <code>{localFile}</code>
-        </div>
       ) : null}
       {dialog ? (
         <EnvironmentDialog
@@ -871,9 +872,8 @@ export function VariablesPane({
         </>
       ) : null}
       {scope !== "global" && !collections.length ? (
-        <div className="text-xs text-[var(--app-dim)]">
-          Create or import a collection to add collection and environment
-          variables.
+        <div className="border-t px-4 py-12 text-center text-sm text-muted-foreground">
+          Create or import a collection first.
         </div>
       ) : null}
       {scope === "environment" && collections.length ? (
@@ -926,7 +926,7 @@ export function VariablesPane({
                   aria-label="Import environment"
                   onClick={() => environmentInputRef.current?.click()}
                 >
-                  <Upload className="size-3.5" />
+                  <Upload className="size-4" />
                 </Button>
               }
             />
@@ -952,13 +952,14 @@ export function VariablesPane({
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-7 shrink-0 border border-[var(--app-line)] text-[var(--app-dim)]"
+                        variant="outline"
+                        size="icon-sm"
+                        className="text-muted-foreground"
+                        aria-label="More environment actions"
                         data-environment-actions=""
                         title="More environment actions"
                       >
-                        <Ellipsis className="size-3.5" />
+                        <Ellipsis className="size-4" />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
@@ -1014,30 +1015,24 @@ export function VariablesPane({
             ) : null}
           </div>
         ) : (
-          <div className="text-xs text-[var(--app-dim)]">
-            <div>
-              {selectedCollectionName ?? "This collection"} has no environments
-              yet.
-            </div>
-            <div className="mt-3 flex gap-2">
+          <div className="border-t px-4 py-12 text-center text-sm">
+            <div className="font-medium wrap-anywhere">No environments</div>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
               <Button
-                variant="ghost"
-                className={outlineButton}
                 onClick={(event) => {
                   event.currentTarget.focus();
                   void createEnvironment();
                 }}
               >
-                <Plus className="size-3.5" />
+                <Plus className="size-4" />
                 New environment
                 <Kbd>⌘⇧N</Kbd>
               </Button>
               <Button
-                variant="ghost"
-                className={outlineButton}
+                variant="outline"
                 onClick={() => environmentInputRef.current?.click()}
               >
-                <Upload className="size-3.5" />
+                <Upload className="size-4" />
                 Import
                 <Kbd>⌘I</Kbd>
               </Button>
@@ -1058,7 +1053,8 @@ export function VariablesPane({
               title="Collections"
               items={collections.map((collection) => ({
                 id: collection.id,
-                name: collectionNames.get(collection.id) ?? collection.name,
+                name: collection.name,
+                icon: collection.repository && <RepositoryIcon />,
                 markTitle:
                   collection.id === activeCollectionId
                     ? "Open in the sidebar"
@@ -1092,5 +1088,5 @@ function focusedVariableIndex() {
 }
 
 function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="mx-1 text-[10px] opacity-60">{children}</kbd>;
+  return <kbd className="app-mono mx-0.5 text-xs opacity-80">{children}</kbd>;
 }

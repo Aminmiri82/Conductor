@@ -64,14 +64,14 @@ export default function RepositoryConflict({
     }
   }
   const actions = (
-    <div className="flex flex-wrap justify-end gap-1">
+    <div className="flex flex-wrap justify-end gap-2">
       <Button
         size="sm"
         variant="ghost"
         disabled={saving}
         onClick={() => void resolveRepositoryConflict("reload")}
       >
-        {removed ? "Discard draft" : "Reload from repository"}
+        Discard draft
       </Button>
       <Button
         size="sm"
@@ -79,7 +79,7 @@ export default function RepositoryConflict({
         disabled={saving}
         onClick={() => void resolveRepositoryConflict("save-as-new")}
       >
-        {removed ? "Save as new request" : "Save draft as copy"}
+        {removed ? "Save as new request" : "Save a copy"}
       </Button>
       {comparison && (
         <Button
@@ -96,10 +96,10 @@ export default function RepositoryConflict({
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/20 bg-amber-400/10 px-4 py-2 text-xs text-amber-200">
       <span role="status" className="flex items-center gap-2">
-        <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
+        <AlertTriangle aria-hidden className="size-4 shrink-0" />
         {removed
-          ? "Removed from the repository. Your draft is still open."
-          : "The repository version changed. Your draft is still open."}
+          ? "Request removed from the repository."
+          : "Request changed in the repository."}
       </span>
       {removed ? (
         actions
@@ -121,11 +121,9 @@ export default function RepositoryConflict({
           }}
         >
           <DialogContent className="max-h-[90vh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl">
-            <DialogTitle>Compare request changes</DialogTitle>
+            <DialogTitle>Compare changes</DialogTitle>
             <DialogDescription>
-              Reload discards your draft. Saving a copy adds a request at the
-              collection root. Overwrite replaces the file entry. Expand a field
-              to view its raw contents, which may contain credentials.
+              Expanded fields may reveal credentials.
             </DialogDescription>
             <div className="divide-y divide-[var(--app-line)] text-xs">
               {fields.map(([key, label]) => {
@@ -144,7 +142,7 @@ export default function RepositoryConflict({
                     open={key === "name" || key === "method"}
                     className="py-2"
                   >
-                    <summary className="cursor-pointer font-medium">
+                    <summary className="cursor-pointer text-sm font-medium hover:text-primary">
                       {label}
                     </summary>
                     <div className="mt-2 grid grid-cols-2 gap-3">
@@ -153,7 +151,7 @@ export default function RepositoryConflict({
                           <span className="text-muted-foreground">
                             {index ? "Repository" : "Your draft"}
                           </span>
-                          <pre className="mt-1 max-h-52 overflow-auto bg-muted/40 p-2 whitespace-pre-wrap select-text wrap-anywhere">
+                          <pre className="app-mono app-scroll mt-1 max-h-52 overflow-auto rounded-md bg-muted p-3 whitespace-pre-wrap select-text wrap-anywhere">
                             {value}
                           </pre>
                         </div>

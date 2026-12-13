@@ -1,4 +1,4 @@
-import { collectionLabel } from "@/features/collections/storageLocation";
+import { RepositoryIcon } from "@/features/collections/RepositoryIcon";
 import { openSettings } from "@/features/shell/openSettings";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { RepositoryPublishScope } from "@/bindings";
@@ -49,8 +49,6 @@ import {
   drawerAction,
   EditableTitle,
   ListDrawer,
-  panelFrame as frame,
-  panelLabel as label,
   SectionTitle,
 } from "./SettingsParts";
 
@@ -237,14 +235,7 @@ export function CollectionsPane() {
 
   return (
     <div>
-      <SectionTitle
-        title="Collections"
-        sub={
-          collections.length
-            ? `${plural(collections.length, "collection")}.`
-            : undefined
-        }
-      />
+      <SectionTitle title="Collections" />
       {fileStatus ? (
         <div
           className={cn(
@@ -267,10 +258,11 @@ export function CollectionsPane() {
         >
           {collections.length > 1 ? (
             <ListDrawer
-              title="All"
+              title={`All (${collections.length})`}
               items={collections.map((collection) => ({
                 id: collection.id,
-                name: collectionLabel(collection, collections),
+                name: collection.name,
+                icon: collection.repository && <RepositoryIcon />,
                 markTitle:
                   collection.id === activeCollectionId
                     ? "Open in the sidebar"
@@ -290,7 +282,7 @@ export function CollectionsPane() {
                   aria-label="Import collection"
                   onClick={() => void importAndSelect()}
                 >
-                  <Upload className="size-3.5" />
+                  <Upload className="size-4" />
                 </Button>
               }
             />
@@ -323,32 +315,23 @@ export function CollectionsPane() {
           />
         </div>
       ) : (
-        <div
-          className="flex flex-col items-center border border-dashed border-[var(--app-line)] px-6 py-10 text-center"
-          style={{ borderRadius: "var(--app-radius-lg)" }}
-        >
+        <div className="flex flex-col items-center border-t px-4 py-12 text-center">
           <Library className="size-5 text-[var(--app-dim)]" />
-          <div className="mt-3 text-sm font-medium">No collections yet</div>
-          <div className="mt-1 text-xs text-[var(--app-dim)]">
-            Create one, or import a Postman collection.
-          </div>
-          <div className="mt-4 flex gap-2">
+          <div className="mt-3 text-sm font-medium">No collections</div>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
             <Button
-              variant="ghost"
-              className="h-8 gap-1.5 border border-[var(--app-line)] px-2.5 text-xs text-[var(--app-dim)]"
               title="New collection (⌘N)"
               onClick={() => void createAndRename()}
             >
-              <Plus className="size-3.5" />
+              <Plus className="size-4" />
               New collection
             </Button>
             <Button
-              variant="ghost"
-              className="h-8 gap-1.5 border border-[var(--app-line)] px-2.5 text-xs text-[var(--app-dim)]"
+              variant="outline"
               title="Import Postman collection (⌘I)"
               onClick={() => void importAndSelect()}
             >
-              <Upload className="size-3.5" />
+              <Upload className="size-4" />
               Import
             </Button>
           </div>
@@ -417,8 +400,35 @@ function CollectionDetail({
     preview: RepositoryPublishScope[];
   }>();
   const [working, setWorking] = useState(false);
+  const [incoming, setIncoming] = useState<{
+    root: string;
+    manifest: string;
+    name: string;
+  }>();
   const [unlinkRoot, setUnlinkRoot] = useState<string>();
   const [linkMessage, setLinkMessage] = useState<string>();
+  async function adopt() {
+    if (!incoming) return;
+    setWorking(true);
+    setLinkMessage(undefined);
+    try {
+      const id = await useWorkspaceStore
+        .getState()
+        .openRepository(incoming.root, {
+          kind: "adopt",
+          source: collection.id,
+          manifest: incoming.manifest,
+        });
+      if (id) {
+        setIncoming(undefined);
+        onLinked(id);
+      }
+    } catch (error) {
+      setLinkMessage(String(error));
+    } finally {
+      setWorking(false);
+    }
+  }
   async function changeLink(deleteFromRoot: string | null = null) {
     setLinkMessage(undefined);
     setWorking(true);
@@ -430,10 +440,12 @@ function CollectionDetail({
           title: "Link collection to repository",
         });
         if (!root) return;
-        if (await api.inspectRepository(root))
-          throw new Error(
-            "This folder already contains a collection. Open it from the sidebar or choose another folder.",
-          );
+        const existing = await api.inspectRepository(root);
+        if (existing) {
+          const [manifest, name] = existing;
+          setIncoming({ root, manifest, name });
+          return;
+        }
         setSetup({
           root,
           preview: await api.previewRepositoryPublish(collection.id),
@@ -469,7 +481,7 @@ function CollectionDetail({
 
   return (
     <div className="@container min-w-0">
-      <div className="mb-3 -ml-2 flex min-h-8 flex-wrap items-center gap-2.5">
+      <div className="mb-3 -ml-2 flex min-h-8 flex-wrap items-center gap-2">
         <EditableTitle
           name={collection.name}
           label="Collection name"
@@ -481,35 +493,35 @@ function CollectionDetail({
           <Button
             variant="ghost"
             size="icon"
-            className="size-7 shrink-0 border border-[var(--app-line)] text-[var(--app-dim)] hover:text-[var(--app-text)]"
+            className="size-7 shrink-0 border border-input text-foreground/85 hover:text-[var(--app-text)]"
             title="Import Postman collection (⌘I)"
             aria-label="Import collection"
             onClick={onImport}
           >
-            <Upload className="size-3.5" />
+            <Upload className="size-4" />
           </Button>
         )}
         {renaming || !onCreate ? null : (
           <Button
             variant="ghost"
             size="icon"
-            className="size-7 shrink-0 border border-[var(--app-line)] text-[var(--app-dim)] hover:text-[var(--app-text)]"
+            className="size-7 shrink-0 border border-input text-foreground/85 hover:text-[var(--app-text)]"
             title="New collection (⌘N)"
             aria-label="New collection"
             onClick={onCreate}
           >
-            <Plus className="size-3.5" />
+            <Plus className="size-4" />
           </Button>
         )}
         {renaming ? null : (
           <div className="flex shrink-0">
             <Button
               variant="ghost"
-              className="h-7 gap-1.5 rounded-r-none border border-[var(--app-line)] px-2 text-xs text-[var(--app-dim)] hover:text-[var(--app-text)]"
+              className="h-7 gap-1.5 rounded-r-none border border-input px-2 text-xs text-foreground/85 hover:text-[var(--app-text)]"
               title="Export as a Postman collection (⌘E)"
               onClick={() => onExport(false)}
             >
-              <Download className="size-3.5" />
+              <Download className="size-4" />
               Export
             </Button>
             <DropdownMenu>
@@ -521,7 +533,7 @@ function CollectionDetail({
                   title="Export options"
                   aria-label="Export options"
                 >
-                  <ChevronDown className="size-3.5" />
+                  <ChevronDown className="size-4" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-64">
@@ -548,10 +560,10 @@ function CollectionDetail({
                       environmentCount === undefined
                         ? "Loading…"
                         : environmentCount
-                          ? `${plural(environmentCount, "environment file")} · ${repository ? "Public values only" : "Includes private values"}`
+                          ? `${plural(environmentCount, "environment")} · ${repository ? "Public values only" : "Includes private values"}`
                           : repository
                             ? "No public environments"
-                            : "No environments to export"
+                            : "No environments"
                     }
                   />
                 </DropdownMenuItem>
@@ -562,7 +574,7 @@ function CollectionDetail({
         {renaming ? null : (
           <Button
             variant="ghost"
-            className="h-7 shrink-0 gap-1.5 border border-[var(--app-line)] px-2 text-xs text-[var(--app-dim)] hover:bg-destructive/10 hover:text-destructive"
+            className="h-7 shrink-0 gap-1.5 border border-input px-2 text-xs text-foreground/85 hover:bg-destructive/10 hover:text-destructive"
             title={
               repository
                 ? "Remove from this device (⌘⌫)"
@@ -571,24 +583,21 @@ function CollectionDetail({
             onClick={onAskDelete}
             aria-expanded={confirmingDelete}
           >
-            <Trash2 className="size-3.5" />
-            {repository ? "Remove from this device" : "Delete"}
+            <Trash2 className="size-4" />
+            {repository ? "Remove…" : "Delete"}
           </Button>
         )}
       </div>
 
-      <section
-        aria-label="Storage"
-        className="mb-4 border-y border-[var(--app-line)] py-3 text-xs"
-      >
-        <h3 className="font-medium">
-          {repository ? "Storage · Repository" : "Storage"}
-        </h3>
-        <p className="mt-1 select-text wrap-anywhere text-[var(--app-dim)]">
-          {repository
-            ? repository.root + "/.conductor"
-            : "Requests and variables are stored in Conductor."}
-        </p>
+      <section aria-label="Storage" className="border-t py-4 text-xs">
+        {repository && (
+          <>
+            <h3 className="text-sm font-medium">Repository</h3>
+            <p className="mt-1 select-text wrap-anywhere text-[var(--app-dim)]">
+              {repository.root}
+            </p>
+          </>
+        )}
         {repository?.issue && (
           <p
             role="status"
@@ -649,7 +658,7 @@ function CollectionDetail({
               } else void changeLink();
             }}
           >
-            {repository ? "Unlink from repository…" : "Link to repository…"}
+            {repository ? "Unlink…" : "Link to repository…"}
           </Button>
         </div>
       </section>
@@ -665,11 +674,61 @@ function CollectionDetail({
           }}
           onUnlink={(remove) => void changeLink(remove ? unlinkRoot : null)}
         />
-      ) : linkMessage ? (
+      ) : linkMessage && !incoming ? (
         <p role="alert" className="mb-3 text-xs text-destructive wrap-anywhere">
           {linkMessage}
         </p>
       ) : null}
+      {incoming && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !working) {
+              setIncoming(undefined);
+              setLinkMessage(undefined);
+            }
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>
+                Use “{incoming.name}” from the repository?
+              </DialogTitle>
+              <DialogDescription>
+                This replaces “{collection.name}” on this device. Any requests,
+                environments or variables that differ will be lost.
+              </DialogDescription>
+            </DialogHeader>
+            {linkMessage && (
+              <p
+                role="alert"
+                className="text-xs text-destructive wrap-anywhere"
+              >
+                {linkMessage}
+              </p>
+            )}
+            <DialogFooter>
+              <Button
+                variant="ghost"
+                disabled={working}
+                onClick={() => {
+                  setIncoming(undefined);
+                  setLinkMessage(undefined);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={working}
+                onClick={() => void adopt()}
+              >
+                Use repository
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
       {setup && (
         <RepositoryCreateDialog
           root={setup.root}
@@ -699,7 +758,7 @@ function CollectionDetail({
           </div>
           <div className="mt-0.5 text-[var(--app-dim)]">
             {repository ? (
-              "The repository files, including private variable files, stay in the repository folder. Unsaved request drafts are discarded."
+              "Files stay in place. Unsaved drafts will be lost."
             ) : (
               <>
                 {stats
@@ -712,7 +771,7 @@ function CollectionDetail({
           <div className="mt-2.5 flex justify-end gap-2">
             <Button
               variant="ghost"
-              className="h-7 border border-[var(--app-line)] px-2.5 text-xs text-[var(--app-dim)]"
+              className="h-7 border border-input px-2.5 text-xs text-foreground/85"
               onClick={onCancelDelete}
             >
               Cancel
@@ -723,28 +782,25 @@ function CollectionDetail({
               autoFocus
               onClick={onDelete}
             >
-              {repository ? "Remove from this device" : "Delete collection"}
+              {repository ? "Remove" : "Delete collection"}
             </Button>
           </div>
         </div>
       ) : null}
 
-      <div className="mb-3 grid grid-cols-2 gap-2 @[34rem]:grid-cols-4">
-        <Tile value={stats?.requestCount} label="Requests" />
-        <Tile value={stats?.folderCount} label="Folders" />
-        <Tile value={stats?.environmentCount} label="Environments" />
+      <div className="grid grid-cols-2 gap-y-3 border-y py-3 @[30rem]:grid-cols-4">
+        <Count value={stats?.requestCount} label="Requests" />
+        <Count value={stats?.folderCount} label="Folders" />
+        <Count value={stats?.environmentCount} label="Environments" />
         <button
           aria-label={`Edit collection variables for ${collection.name}`}
-          className="relative text-left hover:text-[var(--app-accent)]"
+          className="relative rounded-md pr-5 text-left hover:bg-muted hover:text-primary"
           onClick={() =>
             openSettings({ tab: "variables", target: collectionTarget })
           }
         >
-          <Tile
-            value={profile?.collectionVariableCount}
-            label="Collection vars"
-          />
-          <ChevronRight className="absolute top-1/2 right-2 size-3.5 -translate-y-1/2" />
+          <Count value={profile?.collectionVariableCount} label="Variables" />
+          <ChevronRight className="absolute top-1/2 right-2 size-4 -translate-y-1/2" />
         </button>
       </div>
 
@@ -756,7 +812,7 @@ function CollectionDetail({
             </Section>
           ) : null}
           {profile.environments.length || profile.collectionVariableCount ? (
-            <Section title="Environments" aside="variables">
+            <Section title="Environments" aside="Variables">
               {profile.environments.map((environment) => (
                 <VariableLink
                   key={environment.id}
@@ -809,15 +865,8 @@ function CollectionDetail({
           </Section>
         </>
       ) : (
-        <div
-          className={cn(
-            "px-3 py-6 text-center text-xs text-[var(--app-dim)]",
-            frame,
-          )}
-          style={{ borderRadius: "var(--app-radius-lg)" }}
-          role="status"
-        >
-          Crunching some numbers for ya…
+        <div className="py-6 text-xs text-muted-foreground" role="status">
+          Loading collection details…
         </div>
       )}
     </div>
@@ -828,14 +877,14 @@ function ExportOption({ title, detail }: { title: string; detail: string }) {
   return (
     <span className="min-w-0">
       <span className="block text-xs">{title}</span>
-      <span className="block whitespace-normal text-[11px] text-[var(--app-dim)]">
+      <span className="block whitespace-normal text-xs text-[var(--app-dim)]">
         {detail}
       </span>
     </span>
   );
 }
 
-function Tile({
+function Count({
   value,
   label: text,
 }: {
@@ -843,15 +892,10 @@ function Tile({
   label: string;
 }) {
   return (
-    <div
-      className={cn("px-2.5 py-2", frame)}
-      style={{ borderRadius: "var(--app-radius-lg)" }}
-    >
+    <div>
       {/* Holds the height while the counts load. */}
-      <div className="app-mono text-xl leading-none font-semibold">
-        {value ?? "–"}
-      </div>
-      <div className={cn("mt-1.5 truncate", label)}>{text}</div>
+      <div className="text-base font-semibold tabular-nums">{value ?? "–"}</div>
+      <div className="truncate text-xs text-muted-foreground">{text}</div>
     </div>
   );
 }
@@ -866,13 +910,12 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <div
-      className={cn("mb-2 px-3 pt-2.5 pb-2", frame)}
-      style={{ borderRadius: "var(--app-radius-lg)" }}
-    >
-      <div className={cn("mb-2 flex justify-between", label)}>
-        <span>{title}</span>
-        {aside ? <span className="font-normal">{aside}</span> : null}
+    <div className="border-b py-4 last:border-b-0">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 className="text-sm font-medium">{title}</h3>
+        {aside ? (
+          <span className="text-xs text-muted-foreground">{aside}</span>
+        ) : null}
       </div>
       {children}
     </div>
@@ -890,24 +933,25 @@ function VariableLink({
 }) {
   return (
     <button
-      className="flex h-7 w-full items-center gap-2 text-left text-xs hover:text-[var(--app-accent)]"
+      className="flex h-8 w-full items-center gap-2 rounded-md text-left text-sm hover:bg-muted hover:text-primary"
       title={`Edit ${name} variables`}
       onClick={() => openSettings({ tab: "variables", target })}
     >
       <span className="min-w-0 flex-1 truncate">{name}</span>
-      <span className="app-mono text-[11px] text-[var(--app-dim)]">
-        {count}
-      </span>
-      <ChevronRight className="size-3.5 text-[var(--app-dim)]" />
+      <span className="app-mono text-xs text-[var(--app-dim)]">{count}</span>
+      <ChevronRight className="size-4 text-[var(--app-dim)]" />
     </button>
   );
 }
 
 function Fact({ label: text, value }: { label: string; value: string | null }) {
   return (
-    <div className="flex h-6 items-center justify-between gap-3 border-b border-[var(--app-line)] last:border-b-0">
+    <div className="flex h-7 items-center justify-between gap-3">
       <dt className="shrink-0 text-[var(--app-dim)]">{text}</dt>
-      <dd className="app-mono min-w-0 truncate text-[var(--app-text)]">
+      <dd
+        title={value ?? undefined}
+        className="app-mono min-w-0 truncate text-foreground"
+      >
         {value ?? "–"}
       </dd>
     </div>
@@ -936,7 +980,7 @@ function MethodMix({
           />
         ))}
       </div>
-      <div className="app-mono flex flex-wrap gap-x-3.5 gap-y-1 text-[11px] text-[var(--app-dim)]">
+      <div className="app-mono flex flex-wrap gap-x-3.5 gap-y-1 text-xs text-[var(--app-dim)]">
         {methods.map((entry) => (
           <span key={entry.method} className="inline-flex items-center gap-1.5">
             <span
@@ -1000,9 +1044,8 @@ function UnlinkDialog({
         <DialogHeader>
           <DialogTitle>Unlink “{name}”?</DialogTitle>
           <DialogDescription>
-            Conductor will keep the last loaded requests and values on this
-            device. Refresh first to include recent file edits. Local exports
-            can include private values.
+            Keep the last loaded copy on this device. Exports may include
+            private values.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2 rounded-md border p-3 text-xs">
@@ -1021,15 +1064,10 @@ function UnlinkDialog({
           </code>
           {remove ? (
             <p className="text-destructive">
-              Permanently deletes everything in this folder, including ignored
-              files and private values. Committing the deletion removes shared
-              files for teammates.
+              Permanently deletes all files here, including private values.
+              Teammates lose shared files when they pull this deletion.
             </p>
-          ) : (
-            <p className="text-muted-foreground">
-              All repository files will stay in place.
-            </p>
-          )}
+          ) : null}
         </div>
         {error && (
           <p role="alert" className="text-xs text-destructive">

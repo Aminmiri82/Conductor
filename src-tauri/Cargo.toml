@@ -29,6 +29,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 bytes = "1"
+indexmap = { version = "2", features = ["serde"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 tokio = { version = "1.52.2", features = ["fs"] }
 tokio-util = { version = "0.7.17", features = ["io"] }

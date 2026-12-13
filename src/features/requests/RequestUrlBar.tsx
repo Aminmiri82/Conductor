@@ -1,12 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  AlertTriangle,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  Save,
-  SendHorizontal,
-} from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -49,6 +42,7 @@ export function RequestUrlBar({
   request,
   sending,
   saving,
+  linked,
   saveBlocked,
   executionBlocked,
   dirty,
@@ -62,6 +56,7 @@ export function RequestUrlBar({
   request: Pick<RequestDetail, "name" | "method" | "url">;
   sending: boolean;
   saving: boolean;
+  linked: boolean;
   saveBlocked: boolean;
   executionBlocked: boolean;
   dirty: boolean;
@@ -77,10 +72,11 @@ export function RequestUrlBar({
   );
 
   return (
-    <div className="flex min-w-0 items-center gap-2">
+    <div className="grid min-w-0 grid-cols-[96px_minmax(0,1fr)_auto_auto] items-center gap-y-1 @min-[620px]:grid-cols-[minmax(116px,20%)_96px_minmax(0,1fr)_auto_auto]">
       <Input
         aria-label="Request name"
-        className="h-8 w-[clamp(72px,16vw,208px)] min-w-0 border-[var(--app-line)] bg-transparent text-sm font-semibold shadow-none focus-visible:ring-[var(--app-accent)]"
+        className="col-span-full -ml-2.5 truncate border-transparent bg-transparent text-sm font-medium hover:border-input dark:bg-transparent @min-[620px]:col-span-1 @min-[620px]:mr-2"
+        placeholder="Request name"
         value={request.name}
         onChange={(event) => onChange({ name: event.target.value })}
       />
@@ -90,7 +86,7 @@ export function RequestUrlBar({
       >
         <SelectTrigger
           aria-label="Request method"
-          className="method-field app-mono h-8 w-[104px] border text-xs font-bold"
+          className="method-field app-mono w-full rounded-r-none text-xs font-semibold [&_svg]:text-current"
           data-method={request.method}
         >
           <SelectValue />
@@ -113,29 +109,31 @@ export function RequestUrlBar({
       <Button
         variant="ghost"
         size="icon"
-        className={`size-8 shrink-0 border hover:text-[var(--app-text)] ${
-          dirty
-            ? "border-[var(--app-accent)] text-[var(--app-accent)]"
-            : "border-[var(--app-line)] text-[var(--app-dim)]"
+        className={`ml-2 ${
+          dirty ? "bg-accent text-primary" : "text-muted-foreground"
         }`}
-        style={{ borderRadius: "var(--app-radius)" }}
-        aria-label="Save request"
+        aria-label={linked ? "Save request to repository" : "Save request"}
         onClick={onSave}
-        title={saving ? "Saving request" : dirty ? "Unsaved changes" : "Saved"}
+        title={
+          saving
+            ? "Saving request"
+            : dirty
+              ? linked
+                ? "Save to repository · Use variables for secrets"
+                : "Unsaved changes"
+              : "Saved"
+        }
         disabled={saving || saveBlocked}
       >
         <Save className={`size-4 ${saving ? "opacity-60" : ""}`} />
       </Button>
-      <div className="flex shrink-0">
+      <div className="ml-2 flex">
         <Button
-          className="h-8 gap-1.5 bg-[var(--app-accent)] px-3 text-xs font-bold uppercase tracking-[0.04em] text-[var(--app-accent-fg)] hover:bg-[var(--app-accent)]/90"
+          className="w-18 rounded-r-none px-2 text-sm font-semibold hover:bg-primary/90"
           onClick={onSend}
           disabled={sending || executionBlocked}
-          style={{
-            borderRadius: "var(--app-radius) 0 0 var(--app-radius)",
-          }}
+          title="Send request (⌘↵)"
         >
-          <SendHorizontal className="size-3.5" />
           {sending ? "Sending" : "Send"}
         </Button>
         <SendMenu onCopyCurl={onCopyCurl} executionBlocked={executionBlocked} />
@@ -168,12 +166,9 @@ function SendMenu({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
-          className="h-8 w-7 border-l border-[var(--app-accent-fg)]/25 bg-[var(--app-accent)] px-0 text-[var(--app-accent-fg)] hover:bg-[var(--app-accent)]/90"
-          style={{
-            borderRadius: "0 var(--app-radius) var(--app-radius) 0",
-          }}
-          title={copied ? "Copied" : "More ways to use this request"}
-          aria-label={copied ? "Copied" : "More ways to use this request"}
+          className="w-7 rounded-l-none border-l-primary-foreground/25 px-0 hover:bg-primary/90 aria-expanded:bg-primary/90"
+          title={copied ? "Copied" : "Copy as cURL"}
+          aria-label={copied ? "Copied" : "Copy as cURL"}
         >
           {copied ? (
             <Check className="size-3.5" />
@@ -183,14 +178,8 @@ function SendMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-72">
-        <DropdownMenuItem
-          className="flex-col items-start gap-0"
-          onSelect={() => copy(false)}
-        >
+        <DropdownMenuItem onSelect={() => copy(false)}>
           Copy as cURL
-          <span className="text-xs text-[var(--app-dim)]">
-            Variables stay as {"<name>"} placeholders
-          </span>
         </DropdownMenuItem>
         <DropdownMenuItem
           className="flex-col items-start gap-0"
@@ -199,7 +188,7 @@ function SendMenu({
         >
           Copy as cURL with values
           <span className="text-xs text-[var(--app-dim)]">
-            Variables filled in, secrets included
+            Includes secrets
           </span>
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -239,7 +228,9 @@ function VariableUrlInput({
       <Input
         ref={inputRef}
         data-url-input
-        className="app-mono h-8 min-w-0 flex-1 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs shadow-none focus-visible:ring-[var(--app-accent)]"
+        aria-label="Request URL"
+        placeholder="Enter a URL"
+        className="app-mono relative rounded-l-none border-l-0 bg-muted text-xs dark:bg-muted"
         value={value}
         spellCheck={false}
         onBlur={() => {
@@ -253,15 +244,13 @@ function VariableUrlInput({
   return (
     <button
       data-url-input
-      className="app-mono flex h-8 min-w-0 flex-1 items-center overflow-visible border bg-[var(--app-panel-2)] px-2.5 text-left text-xs"
-      style={{
-        borderColor: "var(--app-line)",
-        borderRadius: "var(--app-radius)",
-      }}
+      aria-label="Request URL"
+      className="app-mono relative flex h-8 min-w-0 items-center rounded-r-lg border border-l-0 border-input bg-muted px-2.5 text-left text-xs outline-none hover:border-foreground/20 focus-visible:ring-2 focus-visible:ring-ring/50"
       onClick={() => setEditing(true)}
       type="button"
     >
-      <div className="min-w-0 flex-1 truncate">
+      <span className="min-w-0 flex-1 truncate">
+        {!value && <span className="text-muted-foreground">Enter a URL</span>}
         {tokens.map((token, index) =>
           token.kind === "text" ? (
             <span key={index} className="text-[var(--app-text)]">
@@ -277,7 +266,7 @@ function VariableUrlInput({
             />
           ),
         )}
-      </div>
+      </span>
     </button>
   );
 }
@@ -295,8 +284,8 @@ function VariableToken({
 }) {
   if (mode === "hybrid") {
     return (
-      <span className="group mx-0.5 inline-flex align-middle">
-        <span className="group-hover:hidden">
+      <span className="group mx-0.5 inline-grid align-middle">
+        <span className="col-start-1 row-start-1 self-center group-hover:invisible">
           <span className="text-[var(--app-dim)]">{"{{"}</span>
           <span
             className={
@@ -307,7 +296,7 @@ function VariableToken({
           </span>
           <span className="text-[var(--app-dim)]">{"}}"}</span>
         </span>
-        <span className="hidden group-hover:inline-flex">
+        <span className="invisible col-start-1 row-start-1 inline-flex group-hover:visible">
           <VariableChip
             name={name}
             unresolved={unresolved}
@@ -320,7 +309,7 @@ function VariableToken({
 
   if (mode === "syntax") {
     return (
-      <span className="group/var relative">
+      <span className="group/var">
         <span className="text-[var(--app-dim)]">{"{{"}</span>
         <span
           className={unresolved ? "text-amber-300" : "text-[var(--app-accent)]"}
@@ -357,23 +346,19 @@ function VariableChip({
 }) {
   return (
     <span
-      className="group/var relative mx-0.5 inline-flex items-center gap-1 border px-1.5 py-0.5 font-medium"
+      className="group/var mr-0.5 inline-flex items-center gap-1 border px-1 font-medium"
       style={{
         borderRadius: "var(--app-radius)",
         borderColor: unresolved
           ? "rgb(252 211 77 / 0.45)"
-          : "color-mix(in oklab, var(--app-accent) 38%, transparent)",
+          : "color-mix(in oklab, var(--app-accent) 24%, transparent)",
         background: unresolved
           ? "rgb(252 211 77 / 0.1)"
-          : "color-mix(in oklab, var(--app-accent) 14%, transparent)",
+          : "color-mix(in oklab, var(--app-accent) 9%, transparent)",
         color: unresolved ? "#fcd34d" : "var(--app-accent)",
       }}
     >
-      {unresolved ? (
-        <AlertTriangle className="size-3" />
-      ) : (
-        <CheckCircle2 className="size-3" />
-      )}
+      {unresolved && <AlertTriangle className="size-3" />}
       {name}
       <VariableTooltip
         name={name}
@@ -394,7 +379,7 @@ function VariableTooltip({
   resolvedValue?: string | null;
 }) {
   return (
-    <span className="pointer-events-none absolute left-0 top-[calc(100%+6px)] z-50 hidden max-w-[520px] whitespace-nowrap border border-[var(--app-line)] bg-[var(--app-panel)] px-2 py-1 text-[11px] font-normal text-[var(--app-text)] shadow-lg group-hover/var:block">
+    <span className="pointer-events-none absolute top-full left-0 z-50 mt-1 hidden w-max max-h-40 max-w-full overflow-hidden rounded-md border bg-popover px-2 py-1 text-xs font-normal whitespace-normal wrap-anywhere text-popover-foreground shadow-lg group-hover/var:block">
       <span className="text-[var(--app-dim)]">{name}</span>
       <span className="px-1 text-[var(--app-dim)]">=</span>
       <span>{unresolved ? "undefined" : describeValue(resolvedValue)}</span>

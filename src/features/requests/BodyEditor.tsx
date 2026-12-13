@@ -52,7 +52,7 @@ const fieldTypes = [
 ] as const satisfies readonly (readonly [BodyFieldType, string])[];
 
 const formDataColumns =
-  "grid-cols-[34px_minmax(110px,0.7fr)_96px_minmax(180px,1.3fr)_34px]";
+  "grid-cols-[34px_minmax(84px,0.7fr)_80px_minmax(140px,1.3fr)_34px]";
 
 export function BodyEditor({
   body,
@@ -62,8 +62,8 @@ export function BodyEditor({
   onChange: (body: RequestBody) => void;
 }) {
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-11 items-center gap-2 border-b border-border/50 px-3">
+    <div className="@container flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 items-center gap-2 border-b px-4 py-2">
         <Select
           value={body.mode}
           onValueChange={(value) => {
@@ -71,7 +71,7 @@ export function BodyEditor({
             if (mode) onChange({ ...body, mode });
           }}
         >
-          <SelectTrigger className="h-8 w-44 border-border/70 bg-background/40 text-xs">
+          <SelectTrigger aria-label="Body type" className="w-44">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -87,7 +87,7 @@ export function BodyEditor({
             value={body.rawLanguage ?? "json"}
             onValueChange={(rawLanguage) => onChange({ ...body, rawLanguage })}
           >
-            <SelectTrigger className="h-8 w-32 border-border/70 bg-background/40 text-xs">
+            <SelectTrigger aria-label="Body format" className="w-32">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -108,7 +108,7 @@ export function BodyEditor({
       ) : (
         <ScrollArea className="min-h-0 flex-1">
           {body.mode === "formdata" ? (
-            <div className="p-3">
+            <div className="p-4">
               <FormDataEditor
                 rows={body.formData ?? []}
                 onChange={(formData) => onChange({ ...body, formData })}
@@ -116,7 +116,7 @@ export function BodyEditor({
             </div>
           ) : null}
           {body.mode === "urlencoded" ? (
-            <div className="p-3">
+            <div className="p-4">
               <KeyValueTable
                 rows={body.urlencoded ?? []}
                 onChange={(urlencoded) => onChange({ ...body, urlencoded })}
@@ -159,13 +159,14 @@ function GraphqlEditor({
   onChange: (graphql: { query: string; variables: string }) => void;
 }) {
   return (
-    <div className="grid min-h-[420px] grid-cols-[minmax(0,1.25fr)_minmax(220px,0.75fr)] divide-x divide-border/50">
+    <div className="grid divide-y @min-[560px]:grid-cols-[minmax(0,1.25fr)_minmax(220px,0.75fr)] @min-[560px]:divide-x @min-[560px]:divide-y-0">
       <div className="min-w-0">
-        <div className="border-b border-border/50 px-3 py-2 text-xs font-medium text-muted-foreground">
+        <div className="border-b px-4 py-2 text-xs font-medium text-muted-foreground">
           Query
         </div>
         <Textarea
-          className="min-h-[380px] resize-none rounded-none border-0 bg-transparent p-3 font-mono text-xs leading-5 shadow-none focus-visible:ring-0"
+          className="min-h-32 @min-[560px]:min-h-[380px] resize-none rounded-none border-0 bg-transparent px-4 py-3 app-mono text-xs leading-5 shadow-none focus-visible:ring-inset dark:bg-transparent"
+          aria-label="GraphQL query"
           value={query}
           spellCheck={false}
           onChange={(event) =>
@@ -174,11 +175,12 @@ function GraphqlEditor({
         />
       </div>
       <div className="min-w-0">
-        <div className="border-b border-border/50 px-3 py-2 text-xs font-medium text-muted-foreground">
+        <div className="border-b px-4 py-2 text-xs font-medium text-muted-foreground">
           Variables
         </div>
         <Textarea
-          className="min-h-[380px] resize-none rounded-none border-0 bg-transparent p-3 font-mono text-xs leading-5 shadow-none focus-visible:ring-0"
+          className="min-h-32 @min-[560px]:min-h-[380px] resize-none rounded-none border-0 bg-transparent px-4 py-3 app-mono text-xs leading-5 shadow-none focus-visible:ring-inset dark:bg-transparent"
+          aria-label="GraphQL variables"
           value={variables}
           placeholder="{}"
           spellCheck={false}
@@ -208,11 +210,20 @@ function BinaryFileEditor({
   }
 
   return (
-    <div className="space-y-3 p-3">
-      <div className="overflow-hidden rounded-md border border-border/70">
-        <div className="grid h-8 grid-cols-[120px_minmax(0,1fr)_34px] items-center border-b border-border/70 bg-muted/20 px-2 text-xs text-muted-foreground">
+    <div className="space-y-3 p-4">
+      <Input
+        aria-label="Content-Type"
+        className="app-mono max-w-sm text-xs"
+        value={contentType}
+        placeholder="Content-Type"
+        onChange={(event) =>
+          onChange({ path, contentType: event.target.value || null })
+        }
+      />
+      <div className="overflow-hidden rounded-lg border">
+        <div className="grid h-8 grid-cols-[120px_minmax(0,1fr)_34px] items-center border-b bg-muted/50 px-2 text-xs font-medium text-muted-foreground">
           <div>File</div>
-          <div>Path</div>
+          <div className="px-2">Path</div>
           <div />
         </div>
         <div className="grid grid-cols-[120px_minmax(0,1fr)_34px] items-center px-2">
@@ -224,13 +235,17 @@ function BinaryFileEditor({
             <FileUp className="size-3.5 shrink-0" />
             Choose
           </Button>
-          <div className="truncate px-2 font-mono text-xs text-muted-foreground">
+          <div
+            className="app-mono truncate px-2 text-xs text-muted-foreground"
+            title={path ?? undefined}
+          >
             {path || "No file selected"}
           </div>
           <Button
             variant="ghost"
             size="icon"
             className="size-7 text-muted-foreground"
+            aria-label="Remove file"
             disabled={!path}
             onClick={() => onChange({ path: null, contentType })}
           >
@@ -238,14 +253,6 @@ function BinaryFileEditor({
           </Button>
         </div>
       </div>
-      <Input
-        className="h-8 max-w-sm border-border/70 bg-background/40 font-mono text-xs"
-        value={contentType}
-        placeholder="Content-Type"
-        onChange={(event) =>
-          onChange({ path, contentType: event.target.value || null })
-        }
-      />
     </div>
   );
 }
@@ -270,20 +277,22 @@ function FormDataEditor({
 
   return (
     <TableFrame>
-      <HeaderRow columns={formDataColumns} className="app-mono h-8">
+      <HeaderRow columns={formDataColumns}>
         <div />
-        <div>Key</div>
-        <div>Type</div>
-        <div>Value</div>
+        <div className="px-2.5">Key</div>
+        <div className="px-2.5">Type</div>
+        <div className="px-2.5">Value</div>
         <div />
       </HeaderRow>
       {rows.map((row, index) => (
         <Row key={index} columns={formDataColumns}>
           <CheckboxCell
+            label="Enable field"
             checked={row.enabled ?? true}
             onChange={(enabled) => update(index, { enabled })}
           />
           <CellInput
+            aria-label="Field key"
             value={row.key}
             onChange={(event) => update(index, { key: event.target.value })}
           />
@@ -300,7 +309,11 @@ function FormDataEditor({
               });
             }}
           >
-            <SelectTrigger className="h-7 border-border/50 bg-background/30 text-xs">
+            <SelectTrigger
+              size="sm"
+              aria-label="Field type"
+              className="w-full border-transparent text-xs dark:bg-transparent"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -312,19 +325,19 @@ function FormDataEditor({
             </SelectContent>
           </Select>
           {row.fieldType === "file" ? (
-            <div className="flex min-w-0 items-center gap-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-1">
               <Button
                 variant="ghost"
-                className="h-8 min-w-0 flex-1 justify-start truncate px-2 font-mono text-xs text-muted-foreground"
+                className="app-mono h-8 min-w-0 flex-[1_1_100px] justify-start truncate px-2 text-xs text-muted-foreground"
                 onClick={() => void chooseFile(index)}
               >
-                <FileUp className="mr-2 size-3.5 shrink-0" />
+                <FileUp className="size-4 shrink-0" />
                 <span className="truncate">
                   {row.filePath || "Choose file"}
                 </span>
               </Button>
               <CellInput
-                className="w-32"
+                className="min-w-0 flex-[1_1_112px]"
                 value={row.contentType ?? ""}
                 placeholder="Content-Type"
                 onChange={(event) =>
@@ -334,11 +347,13 @@ function FormDataEditor({
             </div>
           ) : (
             <CellInput
+              aria-label="Field value"
               value={row.value}
               onChange={(event) => update(index, { value: event.target.value })}
             />
           )}
           <RemoveButton
+            title="Remove field"
             onClick={() => onChange(rows.filter((_, i) => i !== index))}
           />
         </Row>

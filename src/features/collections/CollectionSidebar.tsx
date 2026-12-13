@@ -10,9 +10,10 @@ import {
   useState,
 } from "react";
 import { openSettings } from "@/features/shell/openSettings";
-import { collectionLabel } from "./storageLocation";
+import { RepositoryIcon } from "./RepositoryIcon";
 import { GitBranch, Import, Plus, RefreshCw } from "lucide-react";
 import { api } from "@/lib/tauri";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -66,6 +67,7 @@ export function CollectionSidebar() {
     (collection) => collection.id === activeCollectionId,
   );
   const repository = activeCollection?.repository;
+  const [issueSummary, ...issueDetails] = repository?.issue?.split("\n") ?? [];
   const openRepository = useWorkspaceStore((state) => state.openRepository);
   const relinkRepository = useWorkspaceStore((state) => state.relinkRepository);
   const refreshing = useWorkspaceStore((state) => state.refreshingRepositories);
@@ -305,23 +307,95 @@ export function CollectionSidebar() {
   );
 
   return (
-    <aside className="flex h-full min-h-0 flex-col border-r border-[var(--app-line)] bg-[var(--app-panel)]">
-      <div className="space-y-2 border-b border-[var(--app-line)] p-3">
-        <div className="flex items-center justify-between">
-          <div className="app-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--app-dim)]">
+    <aside className="flex h-full min-h-0 flex-col bg-card">
+      <div className="space-y-1 border-b px-3 pt-1 pb-2">
+        <div className="-mr-1 flex h-7 items-center">
+          <div className="mr-auto text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
             Collections
           </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7 text-[var(--app-dim)] hover:text-[var(--app-text)]"
-            onClick={() => void pickCollectionFile()}
-            title="Import Postman collection"
-          >
-            <Import className="size-4" />
-          </Button>
+          {collections.length > 0 && (
+            <>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="text-muted-foreground"
+                onClick={() => void pickCollectionFile()}
+                title="Import Postman collection"
+              >
+                <Import className="size-4" />
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="text-muted-foreground"
+                    title="Collection actions"
+                    aria-label="Collection actions"
+                  >
+                    <Plus className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-52"
+                  onCloseAutoFocus={(event) => {
+                    if (!renameOnMenuClose.current) return;
+                    renameOnMenuClose.current = false;
+                    focusRenameInput(event);
+                  }}
+                >
+                  <DropdownMenuItem
+                    disabled={!activeCollectionId}
+                    onSelect={() => void createRequestIn(null, tree.length)}
+                  >
+                    Add request
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!activeCollectionId}
+                    onSelect={() => {
+                      renameOnMenuClose.current = true;
+                      void createFolderAndRename(null, tree.length);
+                    }}
+                  >
+                    Add folder
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={openNewCollection}>
+                    New collection
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void pickRepository()}>
+                    Open from repository…
+                  </DropdownMenuItem>
+                  {activeCollectionId && (
+                    <DropdownMenuItem
+                      onSelect={() => openSettings({ tab: "collections" })}
+                    >
+                      {repository
+                        ? "Manage repository…"
+                        : "Link to repository…"}
+                    </DropdownMenuItem>
+                  )}
+                  {repository && activeCollectionId ? (
+                    <>
+                      <DropdownMenuItem
+                        onSelect={() => void refreshRepositories()}
+                      >
+                        Refresh repository
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onSelect={() => void pickRepository(activeCollectionId)}
+                      >
+                        Locate repository…
+                      </DropdownMenuItem>
+                    </>
+                  ) : null}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )}
         </div>
-        <div className="flex items-center gap-2">
+        {collections.length > 0 && (
           <Select
             value={activeCollectionId}
             onValueChange={(value) => void selectCollection(value)}
@@ -329,102 +403,31 @@ export function CollectionSidebar() {
             <SelectTrigger
               aria-label="Active collection"
               title={activeCollection?.name}
-              className="h-8 min-w-0 flex-1 border-[var(--app-line)] bg-[var(--app-panel-2)] text-xs"
+              size="sm"
+              className="w-full min-w-0 bg-secondary text-sm font-medium"
             >
               <SelectValue placeholder="No collection" />
             </SelectTrigger>
             <SelectContent>
               {collections.map((collection) => (
                 <SelectItem key={collection.id} value={collection.id}>
-                  {collection.repository ? (
-                    <GitBranch
-                      className="size-3.5 text-[var(--app-dim)]"
-                      aria-label="Repository collection"
-                    />
-                  ) : null}
-                  <span className="truncate">
-                    {collectionLabel(collection, collections)}
-                  </span>
+                  {collection.repository && <RepositoryIcon />}
+                  <span className="truncate">{collection.name}</span>
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-8 shrink-0 text-[var(--app-dim)]"
-                title="Collection actions"
-                aria-label="Collection actions"
-              >
-                <Plus className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              className="w-52"
-              onCloseAutoFocus={(event) => {
-                if (!renameOnMenuClose.current) return;
-                renameOnMenuClose.current = false;
-                focusRenameInput(event);
-              }}
-            >
-              <DropdownMenuItem
-                disabled={!activeCollectionId}
-                onSelect={() => void createRequestIn(null, tree.length)}
-              >
-                Add request
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!activeCollectionId}
-                onSelect={() => {
-                  renameOnMenuClose.current = true;
-                  void createFolderAndRename(null, tree.length);
-                }}
-              >
-                Add folder
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={openNewCollection}>
-                New collection
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void pickRepository()}>
-                Open from repository…
-              </DropdownMenuItem>
-              {activeCollectionId && (
-                <DropdownMenuItem
-                  onSelect={() => openSettings({ tab: "collections" })}
-                >
-                  {repository ? "Manage storage…" : "Link to repository…"}
-                </DropdownMenuItem>
-              )}
-              {repository && activeCollectionId ? (
-                <>
-                  <DropdownMenuItem onSelect={() => void refreshRepositories()}>
-                    Refresh repository
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => void pickRepository(activeCollectionId)}
-                  >
-                    Locate repository…
-                  </DropdownMenuItem>
-                </>
-              ) : null}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+        )}
         {repository ? (
           <div className="space-y-1">
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 className="min-w-0 flex-1 truncate text-left text-xs text-[var(--app-dim)] hover:text-[var(--app-text)]"
-                title={repository.root}
+                title="Manage repository"
                 onClick={() => openSettings({ tab: "collections" })}
-                aria-label={`Manage storage at ${repository.root}`}
+                aria-label="Manage repository"
               >
-                <span className="block truncate">{repository.root}</span>
                 <span
                   role="status"
                   className={repository.issue ? "text-amber-300" : undefined}
@@ -432,7 +435,7 @@ export function CollectionSidebar() {
                   {refreshing
                     ? "Refreshing…"
                     : repository.usingCache
-                      ? "Using last loaded version"
+                      ? "Showing last loaded copy"
                       : repository.issue
                         ? "Needs attention"
                         : "Up to date"}
@@ -441,26 +444,25 @@ export function CollectionSidebar() {
               <Button
                 size="icon"
                 variant="ghost"
-                className="size-7 shrink-0"
+                className="size-7 text-muted-foreground"
                 disabled={refreshing}
                 title="Refresh repository"
                 aria-label="Refresh repository"
                 onClick={() => void refreshRepositories()}
               >
-                <RefreshCw className="size-3.5" />
+                <RefreshCw className="size-4" />
               </Button>
             </div>
             {repository.issue ? (
-              <details className="text-xs text-amber-200">
-                <summary
-                  className="cursor-pointer truncate"
-                  title={repository.issue}
-                >
-                  {repository.issue.split("\n", 1)[0]}
+              <details className="group/issue text-xs text-amber-200">
+                <summary className="cursor-pointer list-inside truncate group-open/issue:wrap-anywhere group-open/issue:whitespace-normal">
+                  {issueSummary}
                 </summary>
-                <p className="app-scroll max-h-28 overflow-auto py-1 wrap-break-word whitespace-pre-line">
-                  {repository.issue}
-                </p>
+                {issueDetails.length > 0 && (
+                  <p className="app-scroll max-h-28 overflow-auto py-1 wrap-anywhere whitespace-pre-line">
+                    {issueDetails.join("\n")}
+                  </p>
+                )}
                 {repository.usingCache && activeCollectionId ? (
                   <Button
                     variant="ghost"
@@ -476,7 +478,7 @@ export function CollectionSidebar() {
                     disabled={refreshing}
                     onClick={() => void refreshRepositories()}
                   >
-                    Retry after fixing files
+                    Retry
                   </Button>
                 )}
               </details>
@@ -487,7 +489,10 @@ export function CollectionSidebar() {
 
       <div
         ref={scrollRef}
-        className="app-scroll min-h-0 flex-1 overflow-auto p-2"
+        className={cn(
+          "app-scroll min-h-0 flex-1 overflow-auto",
+          tree.length ? "py-1" : "p-2",
+        )}
         onScroll={(event) => {
           scrollTopRef.current = event.currentTarget.scrollTop;
           syncVisibleRows();
@@ -543,48 +548,42 @@ export function CollectionSidebar() {
             />
           </div>
         ) : activeCollectionId ? (
-          <div className="px-2 py-8 text-center text-xs text-[var(--app-dim)]">
-            This collection is empty.
-            <div className="mt-3">
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 text-xs"
-                onClick={() => void createRequestIn(null, 0)}
-              >
-                Add request
-              </Button>
-            </div>
+          <div className="space-y-3 px-2 py-6 text-center text-xs text-muted-foreground">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void createRequestIn(null, 0)}
+            >
+              <Plus className="size-4" />
+              Add request
+            </Button>
           </div>
         ) : (
-          <div className="px-2 py-8 text-center text-xs text-[var(--app-dim)]">
-            <div className="mt-3 flex flex-wrap justify-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 text-xs"
-                onClick={openNewCollection}
-              >
-                New collection
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 text-xs"
-                onClick={() => void pickCollectionFile()}
-              >
-                Import
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 text-xs"
-                onClick={() => void pickRepository()}
-              >
-                <GitBranch className="size-3.5" />
-                Open from repository…
-              </Button>
-            </div>
+          <div className="flex flex-col gap-1">
+            <Button
+              variant="ghost"
+              className="justify-start gap-2"
+              onClick={openNewCollection}
+            >
+              <Plus className="text-muted-foreground" />
+              New collection
+            </Button>
+            <Button
+              variant="ghost"
+              className="justify-start gap-2"
+              onClick={() => void pickCollectionFile()}
+            >
+              <Import className="text-muted-foreground" />
+              Import from Postman
+            </Button>
+            <Button
+              variant="ghost"
+              className="justify-start gap-2"
+              onClick={() => void pickRepository()}
+            >
+              <GitBranch className="text-muted-foreground" />
+              Open from repository…
+            </Button>
           </div>
         )}
       </div>

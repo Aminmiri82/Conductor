@@ -23,13 +23,14 @@ pub fn run(connection: &Connection) -> Result<(), StorageError> {
         return Ok(());
     }
 
-    let (has_environment_owner, has_repository_links, has_private_files, has_transitions) = connection.query_row(
+    let (has_environment_owner, has_repository_links, has_private_files, has_transitions, has_positions) = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('environments') WHERE name = 'collection_id'),
                 EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'repository_links'),
                 EXISTS(SELECT 1 FROM pragma_table_info('environments') WHERE name = 'private_file'),
-                EXISTS(SELECT 1 FROM pragma_table_info('variables') WHERE name = 'required_secret')",
+                EXISTS(SELECT 1 FROM pragma_table_info('variables') WHERE name = 'required_secret'),
+                EXISTS(SELECT 1 FROM pragma_table_info('repository_variables') WHERE name = 'position')",
         [],
-        |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?, row.get::<_,bool>(2)?,row.get::<_,bool>(3)?)),
+        |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?, row.get::<_,bool>(2)?,row.get::<_,bool>(3)?,row.get::<_,bool>(4)?)),
     )?;
     if !has_environment_owner {
         rebuild_without_foreign_keys(
@@ -53,6 +54,14 @@ pub fn run(connection: &Connection) -> Result<(), StorageError> {
     if !has_transitions {
         let tx = connection.unchecked_transaction()?;
         tx.execute_batch(include_str!("schema/005_environment_transitions.sql"))?;
+        tx.commit()?;
+    }
+    if !has_positions {
+        let tx = connection.unchecked_transaction()?;
+        tx.execute_batch(
+            "ALTER TABLE repository_variables ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+                          UPDATE repository_links SET watch_stamp=NULL;",
+        )?;
         tx.commit()?;
     }
     Ok(())
@@ -100,6 +109,7 @@ mod tests {
         db.execute_batch("ALTER TABLE environments DROP COLUMN archived_path;
             ALTER TABLE variables DROP COLUMN required_secret;
             ALTER TABLE repository_variables DROP COLUMN local_required;
+            ALTER TABLE repository_variables DROP COLUMN position;
             ALTER TABLE repository_links DROP COLUMN pending_changes;
             INSERT INTO collections (id, name, created_at, updated_at) VALUES ('a', 'A', '', '');
             INSERT INTO repository_links(collection_id, root, manifest_id) VALUES ('a', '/test', 'manifest');
@@ -112,7 +122,7 @@ mod tests {
         assert!(db
             .query_row(
                 "SELECT current_value='kept' AND NOT v.required_secret
-            AND r.value='secret' AND r.required_secret AND NOT r.local_required
+            AND r.value='secret' AND r.required_secret AND NOT r.local_required AND r.position=0
             FROM variables v CROSS JOIN repository_variables r",
                 [],
                 |row| row.get::<_, bool>(0)

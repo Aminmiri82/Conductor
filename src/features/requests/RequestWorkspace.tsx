@@ -55,26 +55,7 @@ export function RequestWorkspace() {
       state.tabs.find((tab) => tab.requestId === activeRequestId)?.conflict,
   );
 
-  const collection = useWorkspaceStore((state) =>
-    state.collections.find((item) => item.id === state.activeCollectionId),
-  );
-  if (!activeRequestId || !hasDraft) {
-    if (collection?.repository) return null;
-    return (
-      <section className="flex h-full items-center justify-center bg-[var(--app-bg)]">
-        <div className="max-w-sm text-center">
-          <div className="text-sm font-medium">
-            {collection ? "No request selected" : "No collection selected"}
-          </div>
-          <div className="mt-2 text-xs leading-5 text-[var(--app-dim)]">
-            {collection
-              ? "Choose a request from the sidebar or press ⌘O to search."
-              : "Use + in the sidebar to create a collection or open a repository."}
-          </div>
-        </div>
-      </section>
-    );
-  }
+  if (!activeRequestId || !hasDraft) return <EmptyWorkspace />;
 
   return (
     <section className="flex h-full min-h-0 flex-col bg-[var(--app-bg)]">
@@ -105,6 +86,39 @@ export function RequestWorkspace() {
           <ResponsePane requestId={activeRequestId} />
         </ResizablePanel>
       </ResizablePanelGroup>
+    </section>
+  );
+}
+
+function EmptyWorkspace() {
+  const hasCollection = useWorkspaceStore((state) =>
+    Boolean(state.activeCollectionId),
+  );
+  const hasItems = useWorkspaceStore((state) => state.tree.length > 0);
+  return (
+    <section className="grid h-full place-items-center bg-background p-6">
+      <div className="max-w-xs text-center">
+        <h2 className="text-sm font-semibold">
+          {hasCollection ? "No request selected" : "Open a collection"}
+        </h2>
+        {hasCollection && (
+          <Button
+            variant="outline"
+            className="mt-4 gap-3"
+            onClick={() => {
+              if (hasItems)
+                window.dispatchEvent(new Event("conductor:open-request"));
+              else
+                void useWorkspaceStore.getState().createRequestNextToActive();
+            }}
+          >
+            {hasItems ? "Open request" : "New request"}
+            <kbd className="text-xs text-muted-foreground">
+              {hasItems ? "⌘O" : "⌘N"}
+            </kbd>
+          </Button>
+        )}
+      </div>
     </section>
   );
 }
@@ -181,12 +195,13 @@ function UrlBarSection({
   }
 
   return (
-    <div className="border-b border-[var(--app-line)] bg-[var(--app-bg)] px-4 py-3">
+    <div className="@container relative z-10 shrink-0 px-4 pt-2 pb-1">
       <RequestUrlBar
         request={{ name, method, url }}
         sending={sending}
         saving={saving}
         saveBlocked={Boolean(tab?.conflict)}
+        linked={Boolean(repositoryRequest)}
         executionBlocked={unavailable || tab?.conflict?.revision === null}
         dirty={tab?.dirty ?? false}
         unresolvedKeys={unresolved}
@@ -198,17 +213,11 @@ function UrlBarSection({
       />
       {unavailable ? (
         <p role="alert" className="mt-2 text-xs text-amber-300">
-          Your environment is unavailable. Choose another or select No
-          environment to continue.
+          Choose another environment or select No environment.
         </p>
-      ) : repositoryRequest && !tab?.conflict && !unresolved.length ? (
-        <div className="mt-2 text-xs text-[var(--app-dim)]">
-          Request changes are public in this repository. Use variables for
-          private values.
-        </div>
       ) : null}
       {unresolved.length ? (
-        <div className="mt-2 flex items-start gap-2 rounded-md border border-amber-400/20 bg-amber-400/10 px-2 py-1.5 text-xs text-amber-200">
+        <div className="mt-2 flex items-start gap-2 rounded-md border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
           <div className="min-w-0 flex-1 wrap-anywhere">
             <span className="font-medium">Unresolved variables: </span>
@@ -255,10 +264,10 @@ function RequestEditors({
       onValueChange={(value) =>
         setRequestEditorTab(requestId, value as typeof activeEditorTab)
       }
-      className="flex h-full min-h-0 flex-col"
+      className="flex h-full min-h-0 flex-col gap-0"
     >
-      <div className="border-b border-[var(--app-line)] px-4 pt-3">
-        <TabsList className="h-8 bg-transparent p-0">
+      <div className="flex shrink-0 border-b px-4">
+        <TabsList variant="line" aria-label="Request editor" className="p-0">
           <TabsTrigger value="params">Params</TabsTrigger>
           <TabsTrigger value="headers">Headers</TabsTrigger>
           <TabsTrigger value="auth">Auth</TabsTrigger>
@@ -299,20 +308,18 @@ function ParamsEditor({ requestId }: { requestId: string }) {
 
   return (
     <ScrollArea className="h-full">
-      <div className="space-y-5 p-4">
+      <div className="flex flex-col gap-2 px-4 py-2">
         <ParameterSection
-          title="Path Parameters"
+          title="Path parameters"
           rows={pathParams}
           onChange={(pathParams) => updateRequest({ pathParams })}
           placeholder="Path parameter"
-          empty="No path parameters detected. Use :name in the URL path."
         />
         <ParameterSection
-          title="Query Parameters"
+          title="Query parameters"
           rows={query}
           onChange={(query) => updateRequest({ query })}
           placeholder="Query parameter"
-          empty="No query parameters detected. Use ?name=value in the URL."
         />
       </div>
     </ScrollArea>
@@ -383,44 +390,42 @@ function ResponsePane({ requestId }: { requestId: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-10 items-center justify-between border-b border-[var(--app-line)] px-4">
-        <div className="flex items-center gap-2">
-          <div className="app-mono text-xs font-semibold uppercase tracking-[0.08em] text-[var(--app-dim)]">
-            Response
-          </div>
-          {response ? (
-            <div className="text-xs">
-              <span className="text-[var(--app-accent)]">
+      <div className="flex min-h-9 shrink-0 items-center gap-3 border-b bg-card px-4 py-1">
+        <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+          Response
+        </h3>
+        {response ? (
+          <>
+            <div className="app-mono flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
+              <span className={statusClass(response.statusCode)}>
                 {response.statusCode}
               </span>
-              <span className="ml-2 text-[var(--app-dim)]">
-                {response.durationMs} ms
-              </span>
+              <span>{response.durationMs} ms</span>
+              <span>{formatBytes(response.bodyBytes)}</span>
               {response.updatedVariables.length ? (
-                <span className="ml-2 text-emerald-300">
+                <span className="text-emerald-300">
                   {response.updatedVariables.length} variable
                   {response.updatedVariables.length === 1 ? "" : "s"} saved
                 </span>
               ) : null}
               {response.variableWarnings.length ? (
-                <span className="ml-2 text-amber-300">
+                <span className="text-amber-300">
                   {response.variableWarnings.length} variable warning
                   {response.variableWarnings.length === 1 ? "" : "s"}
                 </span>
               ) : null}
             </div>
-          ) : null}
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 gap-1.5 text-xs"
-          disabled={!response}
-          onClick={() => response && void downloadBody(response)}
-        >
-          <Download className="size-3.5" />
-          Download
-        </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-mr-2 gap-1.5 text-xs text-muted-foreground"
+              onClick={() => void downloadBody(response)}
+            >
+              <Download className="size-4" />
+              Download
+            </Button>
+          </>
+        ) : null}
       </div>
       <div className="min-h-0 flex-1">
         {response?.bodyFormat === "binary" ? (
@@ -442,9 +447,19 @@ function ResponsePane({ requestId }: { requestId: string }) {
   );
 }
 
+function statusClass(code: number) {
+  if (code >= 500) return "font-semibold text-red-300";
+  if (code >= 400) return "font-semibold text-amber-300";
+  if (code >= 300) return "font-semibold text-sky-300";
+  return "font-semibold text-emerald-300";
+}
+
 function ResponsePlaceholder({ sending }: { sending: boolean }) {
   return (
-    <div className="h-full min-h-0 p-3 font-mono text-xs leading-5 text-[var(--app-dim)]">
+    <div
+      role="status"
+      className="grid h-full place-items-center px-4 text-xs leading-5 text-muted-foreground"
+    >
       {sending ? "Sending request" : "Send a request to see the response."}
     </div>
   );
@@ -452,10 +467,14 @@ function ResponsePlaceholder({ sending }: { sending: boolean }) {
 
 function BinaryResponse({ response }: { response: SendRequestResult }) {
   return (
-    <div className="h-full min-h-0 min-w-0 p-3 [overflow-wrap:anywhere] font-mono text-xs leading-5 text-[var(--app-dim)]">
-      Binary response ({formatBytes(response.bodyBytes)}
-      {response.bodyContentType ? `, ${response.bodyContentType}` : ""}). Use
-      Download to save {response.downloadFileName}.
+    <div className="app-scroll h-full overflow-auto p-4 text-xs leading-5 wrap-anywhere text-muted-foreground">
+      Binary response
+      {response.bodyContentType ? ` (${response.bodyContentType})` : ""}. Use
+      Download to save{" "}
+      <span className="app-mono text-foreground">
+        {response.downloadFileName}
+      </span>
+      .
     </div>
   );
 }
@@ -471,36 +490,21 @@ function ParameterSection({
   rows,
   onChange,
   placeholder,
-  empty,
 }: {
   title: string;
   rows: KeyValue[];
   onChange: (rows: KeyValue[]) => void;
   placeholder: string;
-  empty: string;
 }) {
+  if (!rows.length) return null;
   return (
     <section>
-      <div className="app-mono mb-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--app-dim)]">
-        {title}
-      </div>
-      {rows.length ? (
-        <KeyValueTable
-          rows={rows}
-          onChange={onChange}
-          placeholder={placeholder}
-        />
-      ) : (
-        <div
-          className="border px-3 py-3 text-xs text-[var(--app-dim)]"
-          style={{
-            borderColor: "var(--app-line)",
-            borderRadius: "var(--app-radius-lg)",
-          }}
-        >
-          {empty}
-        </div>
-      )}
+      <h3 className="mb-1.5 text-xs font-semibold">{title}</h3>
+      <KeyValueTable
+        rows={rows}
+        onChange={onChange}
+        placeholder={placeholder}
+      />
     </section>
   );
 }

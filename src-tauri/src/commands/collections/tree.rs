@@ -191,9 +191,13 @@ pub fn rename_folder(
     }
     Ok(state.database.with_connection(|connection| {
         let collection_id = node_owner(connection, &node_id)?;
-        repository::mutate(connection, &collection_id, |connection| {
-            update_folder_name(connection, &node_id, name)
-        })
+        repository::rename(
+            connection,
+            &collection_id,
+            Some(&node_id),
+            name,
+            |connection| update_folder_name(connection, &node_id, name),
+        )
     })?)
 }
 

@@ -6,7 +6,7 @@ import {
   applyRepositoryRefresh,
   resolveRepositoryConflict,
 } from "./repositoryWorkspace";
-import { useWorkspaceStore } from "./workspaceStore";
+import { refreshAfterAction, useWorkspaceStore } from "./workspaceStore";
 
 const request: RequestDetail = {
   id: "request",
@@ -131,6 +131,40 @@ it("clears a removed draft preview and closes the draft when the user reloads", 
   expect(useWorkspaceStore.getState().tabs).toEqual([]);
 });
 
+it.each([
+  { changes: "none", refresh: null },
+  {
+    changes: "unrelated",
+    refresh: { ...refresh([]), changedCollectionIds: [] },
+  },
+  { changes: "active tree", refresh: refresh([]) },
+])(
+  "resolves one preview per linked save with $changes changes",
+  async (result) => {
+    let previews = 0;
+    mockIPC((command) => {
+      if (command === "save_request")
+        return {
+          status: "saved",
+          revision: "written",
+          refresh: result.refresh,
+        };
+      if (command === "get_collection_tree") return [];
+      if (command === "resolve_request") {
+        previews++;
+        return resolved;
+      }
+      throw new Error(command);
+    });
+
+    await useWorkspaceStore.getState().saveActiveRequest();
+
+    expect(useWorkspaceStore.getState().error).toBeUndefined();
+    expect(useDraftStore.getState().previews.get(request.id)).toEqual(resolved);
+    expect(previews).toBe(1);
+  },
+);
+
 it("keeps edits made while an overwrite saves and gives them its new revision", async () => {
   mockIPC((command, args) => {
     if (command === "save_request") {
@@ -250,4 +284,40 @@ it("blocks resolved copy when the preferred environment disappeared instead of u
   } finally {
     useWorkspaceUiStore.setState(original);
   }
+});
+
+it("reloads environments after a successful file action even when refresh rejects", async () => {
+  const calls: string[] = [];
+  useWorkspaceStore.setState({
+    collections: [
+      {
+        id: request.collectionId,
+        name: "Fixture",
+        repository: { root: "/fixture", issue: null, usingCache: false },
+      },
+    ],
+  });
+  mockIPC((command) => {
+    calls.push(command);
+    if (command === "list_environments") return [];
+    throw new Error("refresh failed");
+  });
+  await refreshAfterAction(request.collectionId, true);
+  expect(calls).toEqual(["refresh_repository", "list_environments"]);
+  expect(useWorkspaceStore.getState().error).toContain("refresh failed");
+});
+
+it("reports preview resolution only when the refresh updated the active request", async () => {
+  mockIPC((command) => {
+    if (command === "resolve_request") return resolved;
+    throw new Error(command);
+  });
+  const unchanged = { ...refresh([]), changedCollectionIds: [] };
+  expect(await applyRepositoryRefresh(unchanged)).toBe(false);
+  expect(
+    await applyRepositoryRefresh({
+      ...unchanged,
+      changedVariableCollectionIds: [request.collectionId],
+    }),
+  ).toBe(true);
 });

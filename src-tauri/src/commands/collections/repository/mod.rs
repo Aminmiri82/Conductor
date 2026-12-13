@@ -156,6 +156,7 @@ impl From<String> for Issue {
 
 #[derive(Deserialize, Serialize)]
 struct WatchState {
+    local_bytes: u64,
     stamp: u64,
     local: Option<u64>,
     private: BTreeMap<String, u64>,
@@ -171,7 +172,7 @@ pub struct RepositoryRequestChange {
     pub method: Option<String>,
 }
 
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Debug, Default, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryRefresh {
     pub collections: Option<Vec<CollectionSummary>>,
@@ -270,9 +271,15 @@ fn root_string(root: &Path) -> Result<&str, StorageError> {
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn inspect_repository(root: String) -> Result<bool, CommandError> {
+pub fn inspect_repository(root: String) -> Result<Option<(String, String)>, CommandError> {
     let root = canonical_root(&root)?;
-    Ok(repository_exists(&root)?)
+    if !repository_exists(&root)? {
+        return Ok(None);
+    }
+    let Entity::Manifest(metadata) = read_manifest(&root, None)?.entity else {
+        unreachable!()
+    };
+    Ok(Some((metadata.id, metadata.name)))
 }
 
 fn repository_exists(root: &Path) -> Result<bool, StorageError> {
@@ -358,12 +365,16 @@ pub fn open_repository(
     Ok(state.database.with_connection(|connection| match &action {
         RepositoryOpen::Open => connect(connection, &root, false, None),
         RepositoryOpen::Create => connect(connection, &root, true, None),
+        RepositoryOpen::Adopt { source, manifest } => {
+            connect_inner(connection, &root, false, None, Some(source), Some(manifest))
+        }
         RepositoryOpen::Link { source, preview } => connect_inner(
             connection,
             &root,
             true,
             Some((source, preview)),
             Some(source),
+            None,
         ),
         RepositoryOpen::Copy { source, preview } => {
             connect(connection, &root, true, Some((source, preview)))
@@ -377,7 +388,7 @@ pub(crate) fn connect(
     create: bool,
     source: Option<(&str, &[RepositoryPublishScope])>,
 ) -> Result<ImportedCollection, StorageError> {
-    connect_inner(connection, root, create, source, None)
+    connect_inner(connection, root, create, source, None, None)
 }
 
 fn connect_inner(
@@ -386,6 +397,7 @@ fn connect_inner(
     create: bool,
     source: Option<(&str, &[RepositoryPublishScope])>,
     reuse: Option<&str>,
+    reviewed_manifest: Option<&str>,
 ) -> Result<ImportedCollection, StorageError> {
     let root_text = root_string(root)?;
     let existing: Option<String> = connection
@@ -398,10 +410,8 @@ fn connect_inner(
     let mut environment_id_map = BTreeMap::new();
     let collection_id = match existing {
         Some(id) => {
-            if create && source.is_some() {
-                return Err(input(
-                    "This repository is already linked. Choose it from the collection list.",
-                ));
+            if reuse.is_some() || (create && source.is_some()) {
+                return Err(input("Already linked. Select it from Collections."));
             }
             if create && !repository_exists(root)? {
                 return Err(input("This repository is already linked. Restore its .conductor directory or relink the collection."));
@@ -421,16 +431,35 @@ fn connect_inner(
             clean_staging(root)?;
             let source_id = source.map(|(id, _)| id);
             let has_repository = repository_exists(root)?;
-            let mut expected = None;
+            let mut expected = reviewed_manifest.map(str::to_owned);
             let mut publish_source = None;
             let mut published = None;
-            if has_repository && reuse.is_some() {
-                return Err(input("This folder already contains .conductor. Open it separately or choose an empty repository folder."));
+            if has_repository && reuse.is_some() && create {
+                return Err(input(
+                    "This folder contains .conductor. Open it or choose another folder.",
+                ));
             }
-            if has_repository {
+            if let Some(id) = reuse {
+                if linked(connection, id)?
+                    || !connection.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM collections WHERE id=?)",
+                        [id],
+                        |row| row.get::<_, bool>(0),
+                    )?
+                {
+                    return Err(input("Choose a local collection to link."));
+                }
+            }
+            if reviewed_manifest.is_some() {
+                if pending.is_some() {
+                    return Err(input(
+                        "Open this repository from the sidebar to finish linking.",
+                    ));
+                }
+            } else if has_repository {
                 if let Some((id, previous_source)) = pending {
                     if create && source_id != previous_source.as_deref() {
-                        return Err(input("A different collection was already published here. Open the repository to finish linking it."));
+                        return Err(input("Another collection was already published here. Open it from the sidebar."));
                     }
                     if read_manifest(root, None)?.entity.id() == id {
                         expected = Some(id);
@@ -464,6 +493,7 @@ fn connect_inner(
                         folders: vec![],
                         values: Default::default(),
                         secrets: Default::default(),
+                        order: vec![],
                     });
                     let mut files = Files::new();
                     cache::put(&mut files, MANIFEST.into(), manifest)?;
@@ -479,8 +509,11 @@ fn connect_inner(
                 let Entity::Manifest(metadata) = &files[MANIFEST].entity else {
                     unreachable!()
                 };
-                let shared =
-                    format::encode(&format::shared_map(&metadata.values, &metadata.secrets))?;
+                let shared = format::encode(&format::shared_map(
+                    &metadata.values,
+                    &metadata.secrets,
+                    &metadata.order,
+                ))?;
                 format::replace(&staging.path, values::COLLECTION, None, Some(&shared))?;
                 format::sync_directories(&staging.path, [values::COLLECTION])?;
                 let (_, _, edits) = plan_projection(
@@ -524,13 +557,27 @@ fn connect_inner(
                 publish_source = source_id.map(str::to_owned);
             }
 
+            // The first scan needs the source IDs to pair reviewed local values
+            // with their installed files, including after an interrupted publish.
+            if let Some(source) = &publish_source {
+                if published.is_none() {
+                    let projection =
+                        publish_projection(connection, source, expected.as_deref().unwrap(), None)?;
+                    published = Some((projection.credentials, projection.scopes));
+                }
+            }
+            let identities = published
+                .iter()
+                .flat_map(|(_, scopes)| scopes)
+                .filter_map(|scope| Some((scope.path.clone(), scope.environment_id.clone()?)))
+                .collect();
             let before = Watch::read(root)?;
             let (files, groups, mut issues) = scan(
                 root,
                 expected.as_deref(),
                 &StoredFiles::new(),
                 &Groups::new(),
-                &HashMap::new(),
+                &identities,
             )?;
             if has_repository {
                 if let Some((source_id, approved)) = source {
@@ -541,27 +588,13 @@ fn connect_inner(
                         Some(approved),
                     )?;
                     if !values::matches_published_scopes(&files, &projection.files) {
-                        return Err(input("This collection was already published with different variable settings. Open the repository to finish linking it."));
+                        return Err(input("Collection already published with different variables. Open the repository to finish linking."));
                     }
                     published = Some((projection.credentials, projection.scopes));
                 }
             }
             values::ensure_ignore(root)?;
-            if let Some(source) = publish_source {
-                // On a retry the shared files are already installed. Rebuild only
-                // from the original collection and restore declared keys below.
-                let (credentials, scopes) = match published {
-                    Some(result) => result,
-                    None => {
-                        let projection = publish_projection(
-                            connection,
-                            &source,
-                            expected.as_deref().unwrap(),
-                            None,
-                        )?;
-                        (projection.credentials, projection.scopes)
-                    }
-                };
+            if let (Some(source), Some((credentials, scopes))) = (publish_source, published) {
                 let local = values::publish_local(
                     connection,
                     &source,
@@ -575,9 +608,7 @@ fn connect_inner(
             let watch = Watch::read(root)?;
             watch.check_private(root, &mut issues);
             if !before.shared().eq(watch.shared()) || Watch::read(root)?.stamp() != watch.stamp() {
-                return Err(input(
-                    "The repository changed while opening. Try opening it again.",
-                ));
+                return Err(input("Repository changed. Open it again."));
             }
             let issue = issue_text(&issues);
             let stamp = watch.encode(issue_kinds(issues))?;
@@ -773,6 +804,9 @@ fn unlink(
     }
     let root = Path::new(&link.root);
     let _lock = lock_root(root)?;
+    if !repository_exists(root)? {
+        return Ok((detach(db, id)?, None));
+    }
     let folder = root.join(".conductor");
     let verify = || -> Result<(), StorageError> {
         read_manifest(root, Some(&link.manifest_id))?;
@@ -826,7 +860,7 @@ fn detach(db: &mut Connection, id: &str) -> Result<ImportedCollection, StorageEr
         "INSERT INTO variables
          (scope, collection_id, environment_id, key, current_value, enabled, sensitive, required_secret, created_at, updated_at)
          SELECT ?1, ?2, ?3, key, coalesce(value, ''), enabled, sensitive, required_secret OR local_required, ?4, ?4
-         FROM repository_variables WHERE collection_id = ?5 AND scope_id = ?6",
+         FROM repository_variables WHERE collection_id = ?5 AND scope_id = ?6 ORDER BY position",
     )?;
     copy.execute(params!["collection", id, None::<String>, now, id, id])?;
     for old in environments {
@@ -860,7 +894,7 @@ pub fn relink_repository(
     collection_id: String,
     root: String,
     state: State<'_, AppState>,
-) -> Result<Vec<CollectionSummary>, CommandError> {
+) -> Result<RepositoryRefresh, CommandError> {
     let root = canonical_root(&root)?;
     Ok(state
         .database
@@ -871,28 +905,78 @@ fn relocate(
     connection: &mut Connection,
     collection_id: &str,
     root: &Path,
-) -> Result<Vec<CollectionSummary>, StorageError> {
-    let link = read_link(connection, collection_id)?
+) -> Result<RepositoryRefresh, StorageError> {
+    let mut link = read_link(connection, collection_id)?
         .ok_or_else(|| input("This collection has no repository."))?;
-    let stored = cache::stored_files(connection, collection_id)?;
-    let groups = cache::groups(connection, collection_id)?;
     let _lock = lock_root(root)?;
-    let (_, _, issues) = scan(
-        root,
-        Some(&link.manifest_id),
-        &stored,
-        &groups,
-        &cache::archived_environments(connection, collection_id)?,
-    )?;
-    values::ensure_ignore(root)?;
-    let tx = connection.savepoint()?;
-    tx.execute(
-        "UPDATE repository_links SET root = ?, issue = ?, watch_stamp = NULL WHERE collection_id = ?",
-        params![root_string(root)?, issue_text(&issues), collection_id],
-    )?;
-    // The next workspace refresh delivers changes to any open editors.
-    tx.commit()?;
-    read_collections(connection)
+    link.root = root_string(root)?.to_owned();
+    link.watch = None;
+    connection.execute_batch("SAVEPOINT relocate")?;
+    let result = (|| {
+        connection.execute(
+            "UPDATE repository_links SET root=? WHERE collection_id=?",
+            params![link.root, collection_id],
+        )?;
+        let (mut changes, _) = refresh_locked(
+            connection,
+            collection_id,
+            &link,
+            Watch::read(root),
+            Delivery::Relink,
+        )?;
+        changes.summary = true;
+        let refresh = deliver(
+            connection,
+            vec![(collection_id.to_owned(), link)],
+            Some((collection_id, changes)),
+        )?;
+        connection.execute_batch("RELEASE relocate")?;
+        Ok(refresh)
+    })();
+    if result.is_err() && !connection.is_autocommit() {
+        connection.execute_batch("ROLLBACK TO relocate; RELEASE relocate")?;
+    }
+    result
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn refresh_repository(
+    collection_id: String,
+    previous_issue: Option<String>,
+    previously_cached: bool,
+    state: State<'_, AppState>,
+) -> Result<RepositoryRefresh, CommandError> {
+    Ok(state.database.with_connection(|db| {
+        refresh_one(
+            db,
+            &collection_id,
+            previous_issue.as_deref(),
+            previously_cached,
+        )
+    })?)
+}
+
+fn refresh_one(
+    db: &mut Connection,
+    id: &str,
+    previous_issue: Option<&str>,
+    previously_cached: bool,
+) -> Result<RepositoryRefresh, StorageError> {
+    let Some(link) = read_link(db, id)? else {
+        return Ok(RepositoryRefresh::default());
+    };
+    let mut changes = refresh_link(db, id, &link, Delivery::Immediate)?;
+    changes.summary |= previous_issue != link.issue.as_deref();
+    if !changes.summary && (previously_cached || link.watch.is_none()) {
+        let cached: bool = db.query_row(
+            "SELECT watch_stamp IS NULL FROM repository_links WHERE collection_id=?",
+            [id],
+            |row| row.get(0),
+        )?;
+        changes.summary = previously_cached != cached;
+    }
+    deliver(db, vec![(id.to_owned(), link)], Some((id, changes)))
 }
 
 #[tauri::command(async)]
@@ -930,7 +1014,7 @@ pub(crate) fn refresh_all(connection: &mut Connection) -> Result<RepositoryRefre
 
 fn refresh_after(
     connection: &mut Connection,
-    mut first: Option<(&str, Changes)>,
+    first: Option<(&str, Changes)>,
 ) -> Result<RepositoryRefresh, StorageError> {
     let links = {
         let mut statement = connection.prepare(
@@ -941,7 +1025,15 @@ fn refresh_after(
         })?;
         rows.collect::<Result<Vec<_>, _>>()?
     };
-    let mut has_pending = false;
+    deliver(connection, links, first)
+}
+
+fn deliver(
+    connection: &mut Connection,
+    links: Vec<(String, Link)>,
+    mut first: Option<(&str, Changes)>,
+) -> Result<RepositoryRefresh, StorageError> {
+    let mut delivered = Vec::new();
     let mut summary_changed = false;
     let mut changed_collection_ids = Vec::new();
     let mut changed_requests = Vec::new();
@@ -957,7 +1049,7 @@ fn refresh_after(
             }
         };
         if let Some(pending) = &link.pending {
-            has_pending = true;
+            delivered.push(id.clone());
             changes.include_pending(pending)?;
         }
         summary_changed |= changes.summary;
@@ -973,10 +1065,10 @@ fn refresh_after(
     let collections = summary_changed
         .then(|| read_collections(connection))
         .transpose()?;
-    if has_pending {
+    for id in delivered {
         connection.execute(
-            "UPDATE repository_links SET pending_changes=NULL WHERE pending_changes IS NOT NULL",
-            [],
+            "UPDATE repository_links SET pending_changes=NULL WHERE collection_id=?",
+            [id],
         )?;
     }
     Ok(RepositoryRefresh {
@@ -990,6 +1082,7 @@ fn refresh_after(
 
 #[derive(Clone, Copy)]
 enum Delivery {
+    Relink,
     Immediate,
     Deferred,
 }
@@ -1073,7 +1166,12 @@ fn refresh_locked(
     }
     let snapshot = (|| {
         let mut watch = watch?;
-        let protection = values::ensure_ignore(root);
+        // A relink must verify the new checkout before touching its files.
+        let protection = if matches!(delivery, Delivery::Relink) {
+            Ok(())
+        } else {
+            values::ensure_ignore(root)
+        };
         let stored = cache::stored_files(connection, collection_id)?;
         let old_groups = cache::groups(connection, collection_id)?;
         let (files, groups, mut issues) = scan(
@@ -1083,6 +1181,9 @@ fn refresh_locked(
             &old_groups,
             &cache::archived_environments(connection, collection_id)?,
         )?;
+        if matches!(delivery, Delivery::Relink) {
+            values::ensure_ignore(root)?;
+        }
         let local = match values::fill_missing(root, &files) {
             Ok((local, wrote_placeholders)) => {
                 if wrote_placeholders {
@@ -1108,14 +1209,13 @@ fn refresh_locked(
         watch.check_private(root, &mut issues);
         let after = Watch::read(root)?;
         if !watch.contents().eq(after.contents()) {
-            return Err(input(
-                "The repository changed during refresh. Focus the window again to retry.",
-            ));
+            return Err(input("Repository changed. Refresh again."));
         }
         Ok((after, stored, old_groups, files, groups, issues, local))
     })();
     let (watch, stored, old_groups, files, groups, issues, local) = match snapshot {
         Ok(snapshot) => snapshot,
+        Err(error) if matches!(delivery, Delivery::Relink) => return Err(error),
         Err(error) => {
             return Ok((
                 report_refresh_error(connection, collection_id, link, error)?,
@@ -1168,7 +1268,7 @@ fn refresh_locked(
 const INVALID_LOCAL: &str = "A .local.json file is unreadable";
 
 fn repair_local() -> StorageError {
-    input("Repair the affected .local.json file and refresh the repository before sending.")
+    input("Fix the unreadable .local.json file and refresh before sending.")
 }
 
 pub(crate) fn private_needs_refresh_for_send(
@@ -1227,12 +1327,21 @@ pub(crate) fn refresh_private_for_send(
     Ok(())
 }
 
-struct Watch(BTreeMap<String, u64>);
+struct Watch(BTreeMap<String, u64>, u64);
 
 impl Watch {
     fn read(root: &Path) -> Result<Self, StorageError> {
         ensure_same_root(root)?;
         let mut files = BTreeMap::new();
+        let mut local_bytes = 0;
+        let mut stamp = |path: &str| -> Result<Option<u64>, StorageError> {
+            Ok(file_metadata(root, path)?.map(|(stamp, len)| {
+                if format::private_filename(path) {
+                    local_bytes += len;
+                }
+                stamp
+            }))
+        };
         for path in std::iter::once(MANIFEST.to_string())
             .chain(format::list(root, "requests")?)
             .chain(format::list(root, "variables/environments")?)
@@ -1246,16 +1355,16 @@ impl Watch {
             }
             files.insert(
                 path.clone(),
-                file_stamp(root, &path)?
-                    .ok_or_else(|| input("A repository file disappeared during refresh."))?,
+                stamp(&path)?
+                    .ok_or_else(|| input("A repository file disappeared. Refresh again."))?,
             );
         }
         for path in [values::COLLECTION, values::LOCAL, values::IGNORE] {
-            if let Some(stamp) = file_stamp(root, path)? {
+            if let Some(stamp) = stamp(path)? {
                 files.insert(path.into(), stamp);
             }
         }
-        Ok(Self(files))
+        Ok(Self(files, local_bytes))
     }
 
     fn check_private(&self, root: &Path, issues: &mut Vec<Issue>) {
@@ -1290,20 +1399,36 @@ impl Watch {
         hasher.finish()
     }
 
+    // Keep local stamps separate so one verified write can advance its own
+    // entry without acknowledging unrelated changes in the checkout.
+    fn shared_stamp(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        for pair in self.0.iter().filter(|(p, _)| !format::private_filename(p)) {
+            pair.hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    fn private(&self) -> impl Iterator<Item = (&String, &u64)> {
+        self.0
+            .iter()
+            .filter(|(p, _)| p.as_str() != values::LOCAL && format::private_filename(p))
+    }
+
     fn matches(&self, state: Option<&WatchState>) -> bool {
-        state.is_some_and(|state| state.stamp == self.stamp())
+        state.is_some_and(|state| {
+            state.stamp == self.shared_stamp()
+                && state.local == self.0.get(values::LOCAL).copied()
+                && self.private().eq(&state.private)
+        })
     }
 
     fn encode(&self, issues: Vec<IssueKind>) -> Result<String, StorageError> {
         Ok(serde_json::to_string(&WatchState {
-            stamp: self.stamp(),
+            stamp: self.shared_stamp(),
+            local_bytes: self.1,
             local: self.0.get(values::LOCAL).copied(),
-            private: self
-                .0
-                .iter()
-                .filter(|(p, _)| p.as_str() != values::LOCAL && format::private_filename(p))
-                .map(|(p, s)| (p.clone(), *s))
-                .collect(),
+            private: self.private().map(|(p, s)| (p.clone(), *s)).collect(),
             issues,
         })?)
     }
@@ -1316,6 +1441,9 @@ impl Watch {
 
     fn after_edit(mut self, root: &Path, edits: &[Edit]) -> Option<Self> {
         for edit in edits {
+            if format::private_filename(&edit.path) {
+                return None;
+            }
             let stamp = file_stamp(root, &edit.path).ok()?;
             if format::read(root, &edit.path).ok()?.as_deref() != edit.next.as_deref()
                 || file_stamp(root, &edit.path).ok()? != stamp
@@ -1333,6 +1461,10 @@ impl Watch {
 }
 
 fn file_stamp(root: &Path, path: &str) -> Result<Option<u64>, StorageError> {
+    Ok(file_metadata(root, path)?.map(|(stamp, _)| stamp))
+}
+
+fn file_metadata(root: &Path, path: &str) -> Result<Option<(u64, u64)>, StorageError> {
     let metadata = match fs::symlink_metadata(root.join(".conductor").join(path)) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -1349,7 +1481,7 @@ fn file_stamp(root: &Path, path: &str) -> Result<Option<u64>, StorageError> {
         metadata.ctime().hash(&mut hasher);
         metadata.ctime_nsec().hash(&mut hasher);
     }
-    Ok(Some(hasher.finish()))
+    Ok(Some((hasher.finish(), metadata.len())))
 }
 
 fn issue_text(issues: &[Issue]) -> Option<String> {
@@ -1373,29 +1505,26 @@ fn issue_kinds(issues: Vec<Issue>) -> Vec<IssueKind> {
 fn ensure_same_root(root: &Path) -> Result<(), StorageError> {
     let actual = fs::canonicalize(root).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
-            input("Repository folder is missing. Relink to its new location.")
+            input("Repository folder missing. Locate it again.")
         } else {
             io(error)
         }
     })?;
     if actual != root {
-        return Err(input(
-            "Repository folder now points to a different path. Relink to its new location.",
-        ));
+        return Err(input("Repository folder moved. Locate it again."));
     }
     Ok(())
 }
 
 fn read_manifest(root: &Path, expected_id: Option<&str>) -> Result<File, StorageError> {
     ensure_same_root(root)?;
-    let contents = format::read(root, MANIFEST)?.ok_or_else(|| {
-        input("Repository is missing .conductor/collection.json. Relink to its new location.")
-    })?;
+    let contents = format::read(root, MANIFEST)?
+        .ok_or_else(|| input("Missing .conductor/collection.json. Locate the repository again."))?;
     let manifest =
         format::parse_manifest(&contents).map_err(|error| format::at_path(MANIFEST, error))?;
     if expected_id.is_some_and(|id| id != manifest.id) {
         return Err(input(
-            "Repository collection ID changed. Relink to the original collection.",
+            "Different collection found. Locate the original repository.",
         ));
     }
     Ok(File {
@@ -1416,10 +1545,11 @@ fn scan(
         unreachable!()
     };
     if let Some(bytes) = format::read(root, values::COLLECTION)? {
-        let vars = format::parse_variables(&bytes, None)
+        let vars = format::parse_variables(&bytes)
             .map_err(|error| format::at_path(values::COLLECTION, error))?;
         data.values = vars.values;
         data.secrets = vars.secrets;
+        data.order = vars.order;
     }
     let parents: HashSet<_> = data
         .folders
@@ -1441,13 +1571,18 @@ fn scan(
             .get(path)
             .map(|file| remote_id(&file.id))
             .or_else(|| archived.get(path).map(|id| remote_id(id)));
-        let entity = Entity::Environment(format::parse_variables(
-            &contents,
-            Some((values::environment_stem(path), previous)),
-        )?);
+        let vars = format::parse_variables(&contents)?;
+        let entity = Entity::Environment(format::Environment {
+            id: previous
+                .map(str::to_owned)
+                .unwrap_or_else(|| Uuid::new_v4().to_string()),
+            name: values::environment_stem(path).into(),
+            values: vars.values,
+            secrets: vars.secrets,
+            order: vars.order,
+        });
         Ok(File { contents, entity })
     };
-    let mut environments: HashMap<String, Vec<(String, File)>> = HashMap::new();
     let paths = format::list(root, "requests")?
         .into_iter()
         .chain(format::list(root, "variables/environments")?);
@@ -1481,10 +1616,7 @@ fn scan(
                     environment_file(&path, old.contents.clone())?
                 }
             };
-            environments
-                .entry(file.entity.id().into())
-                .or_default()
-                .push((path, file));
+            files.insert(path, file);
             continue;
         }
         let parsed = read.and_then(|contents| {
@@ -1635,24 +1767,78 @@ fn scan(
         }
     }
 
-    for (id, entries) in environments {
-        if entries.len() == 1 {
-            files.extend(entries);
-        } else {
-            for (path, _) in entries {
-                issues.push(format!("{path}: Duplicate environment ID {id}.").into());
-                if let Some(old) = stored.get(&path).filter(|old| remote_id(&old.id) == id) {
-                    files.insert(path.clone(), environment_file(&path, old.contents.clone())?);
-                }
-            }
-        }
-    }
     if bytes_read > MAX_REPOSITORY_BYTES && !duplicate {
         return Err(input(REPOSITORY_SIZE_ERROR));
     }
     files.insert(MANIFEST.into(), manifest);
     issues.sort_unstable_by(|a, b| a.message.cmp(&b.message));
     Ok((files, groups, issues))
+}
+
+/// Only the first rename of a placeholder folder can change a group path.
+pub(crate) fn rename(
+    db: &mut Connection,
+    id: &str,
+    folder: Option<&str>,
+    name: &str,
+    operation: impl FnOnce(&Connection) -> Result<(), StorageError>,
+) -> Result<(), StorageError> {
+    let Some(link) = read_link(db, id)? else {
+        return operation(db);
+    };
+    let baseline: Vec<u8> = db.query_row(
+        "SELECT contents FROM repository_files WHERE collection_id=? AND path=?",
+        params![id, MANIFEST],
+        |row| row.get(0),
+    )?;
+    let mut manifest = format::parse_manifest(&baseline)?;
+    let label = if let Some(folder) = folder {
+        let item = manifest
+            .folders
+            .iter_mut()
+            .find(|f| f.id == remote_id(folder))
+            .ok_or_else(|| input("Folder changed. Refresh the repository."))?;
+        if item.name.eq_ignore_ascii_case(NEW_FOLDER) {
+            return mutate(db, id, |db| operation(db));
+        }
+        &mut item.name
+    } else {
+        &mut manifest.name
+    };
+    if label == name {
+        return Ok(());
+    }
+    *label = name.to_owned();
+    format::validate_manifest(&manifest)?;
+    let file = File {
+        contents: format::encode(&manifest)?,
+        entity: Entity::Manifest(manifest),
+    };
+    let root = Path::new(&link.root);
+    let _lock = lock_root(root)?;
+    let edits = [Edit {
+        order: 1,
+        path: MANIFEST.into(),
+        old: Some(baseline),
+        next: Some(file.contents.clone()),
+    }];
+    let watch = link.watch.as_ref().and_then(|state| {
+        let watch = Watch::read(root).ok()?;
+        (watch.matches(Some(state)) && watch.matches_before(root, &edits)).then_some(watch)
+    });
+    let tx = db.savepoint()?;
+    operation(&tx)?;
+    cache::record_file(&tx, id, MANIFEST, &file, None)?;
+    apply_edits(root, &edits, || {
+        record_watch(
+            &tx,
+            id,
+            watch.and_then(|w| w.after_edit(root, &edits)),
+            link.watch,
+        )?;
+        tx.commit()?;
+        Ok(())
+    })
 }
 
 /// Reuse the ordinary SQL operation in the linked cache. Compare its shared
@@ -1689,7 +1875,7 @@ pub(crate) fn mutate<T>(
     let result = (|| {
         let result = operation(connection)?;
         let after = project(connection)?;
-        let (edited, next_groups, edits) = plan_projection(
+        let (edited, next_groups, mut edits) = plan_projection(
             root,
             &before,
             &after,
@@ -1731,6 +1917,30 @@ pub(crate) fn mutate<T>(
         let membership_changed = environment_edits
             .clone()
             .any(|edit| edit.old.is_none() || edit.next.is_none());
+        // A user deletion owns both siblings. An external removal during
+        // refresh must leave the ignored file alone across branch switches.
+        if membership_changed {
+            let mut local_deletes = Vec::new();
+            for edit in &mut edits {
+                if edit.next.is_some() || !edit.path.starts_with("variables/environments/") {
+                    continue;
+                }
+                let path = values::local_path(Some(values::environment_stem(&edit.path)));
+                if let Some(old) = format::read(root, &path)? {
+                    values::check_private(root, &[&path])?;
+                    // Back up only the public file so a failed second delete can
+                    // restore it without ever linking private bytes into Git.
+                    edit.order = 0;
+                    local_deletes.push(Edit {
+                        order: 1,
+                        path,
+                        old: Some(old),
+                        next: None,
+                    });
+                }
+            }
+            edits.extend(local_deletes);
+        }
         let watch = watch.filter(|watch| {
             !membership_changed && !duplicate_key && watch.matches_before(root, &edits)
         });
@@ -1813,7 +2023,7 @@ fn apply_edits(
                 .map(|(_, _, backup)| backup.display().to_string())
                 .collect();
             return Err(input(format!(
-                "{error}\nRequest groups can be recovered from:\n{}",
+                "{error}\nFiles can be recovered from:\n{}",
                 locations.join("\n")
             )));
         }
@@ -1900,7 +2110,7 @@ fn plan_projection(
     let mut manifest_baseline = format::read(root, MANIFEST)?;
     if manifest_baseline.as_deref() != baseline(MANIFEST) {
         return Err(input(
-            "collection.json has changed on disk. Refresh the repository before editing.",
+            "collection.json changed on disk. Refresh before editing.",
         ));
     }
     for path in &changed {
@@ -1942,7 +2152,7 @@ fn plan_projection(
         };
         if old.as_deref() != baseline(path) {
             return Err(input(format!(
-                "{path} has changed on disk. Refresh the repository before editing."
+                "{path} changed on disk. Refresh before editing."
             )));
         }
         edits.push(Edit {
@@ -2044,10 +2254,14 @@ fn plan_projection(
                             || group_path(groups, folder).ok().flatten() != Some(path)
                     })
                 }) {
-                    return Err(input(format!("{path}: An edited request has another on-disk owner. Refresh the repository before editing.")));
+                    return Err(input(format!(
+                        "{path}: Request moved to another file. Refresh before editing."
+                    )));
                 }
                 if !groups.contains_key(path) && request_groups.contains_key(folder) {
-                    return Err(input(format!("{path}: A request group was added on disk. Refresh the repository before editing.")));
+                    return Err(input(format!(
+                        "{path}: New request file found. Refresh before editing."
+                    )));
                 }
             }
             if groups
@@ -2062,7 +2276,7 @@ fn plan_projection(
     let mut move_keys = HashMap::new();
     for (id, source, _) in &moves {
         let path = group_path(groups, source)?
-            .ok_or_else(|| input("The source request group was removed. Refresh the repository before moving a request."))?;
+            .ok_or_else(|| input("Source file removed. Refresh before moving requests."))?;
         if !loaded.contains_key(path) {
             loaded.insert(path.to_owned(), read_group(root, path));
         }
@@ -2102,7 +2316,9 @@ fn plan_projection(
                                 .is_ok_and(|id| id.as_deref() == Some(folder))
                         })
                     {
-                        return Err(input(format!("{path}: A request group was added on disk. Refresh the repository before editing.")));
+                        return Err(input(format!(
+                            "{path}: New request file found. Refresh before editing."
+                        )));
                     }
                 }
             }
@@ -2115,7 +2331,7 @@ fn plan_projection(
             .unwrap_or_else(|| read_group(root, &path))?;
         if previous.is_none() && existing_path.is_some() {
             return Err(input(format!(
-                "{path} was removed on disk. Refresh the repository before editing."
+                "{path} was removed. Refresh before editing."
             )));
         }
         if let Some((_, actual)) = &previous {
@@ -2123,7 +2339,7 @@ fn plan_projection(
                 return Err(input(format!("{path}: {error}")));
             }
             if actual.folder_id.as_deref().unwrap_or_default() != folder || (removed && actual.requests.len() != requests.len()) {
-                return Err(input(format!("{path} has changed on disk. Refresh the repository before editing.")));
+                return Err(input(format!("{path} changed on disk. Refresh before editing.")));
             }
             for id in requests.keys() {
                 let expected = before.get(&cache::request_key(id)).and_then(|file| match &file.entity {
@@ -2132,14 +2348,14 @@ fn plan_projection(
                 });
                 let latest = actual.request_bytes(id).map_err(|error| input(format!("{path} [{id}]: {error}")))?;
                 if latest.as_deref() != expected {
-                    return Err(input(format!("{path} [{id}] has changed on disk. Refresh the repository before editing.")));
+                    return Err(input(format!("{path} [{id}] changed on disk. Refresh before editing.")));
                 }
             }
         } else if requests.keys().any(|id| matches!(
             before.get(&cache::request_key(id)).map(|file| &file.entity),
             Some(Entity::Request(item)) if item.parent_id.as_deref().unwrap_or_default() == folder
         )) {
-            return Err(input(format!("{path} was removed on disk. Refresh the repository before editing.")));
+            return Err(input(format!("{path} was removed. Refresh before editing.")));
         }
 
         let next = if removed {
@@ -2246,7 +2462,9 @@ fn group_path<'a>(groups: &'a Groups, folder: &str) -> Result<Option<&'a str>, S
     let mut found = groups.iter().filter(|(_, value)| value.folder_id == folder);
     let first = found.next().map(|(path, _)| path.as_str());
     if found.next().is_some() {
-        return Err(input("A folder has more than one request file. Fix and refresh the repository before editing."));
+        return Err(input(
+            "Resolve duplicate request files in this folder and refresh.",
+        ));
     }
     Ok(first)
 }

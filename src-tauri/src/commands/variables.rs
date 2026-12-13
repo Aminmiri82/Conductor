@@ -273,29 +273,32 @@ fn copy_environment(
 pub fn rename_environment(
     input: RenameEnvironmentInput,
     state: State<'_, AppState>,
-) -> Result<(), CommandError> {
+) -> Result<String, CommandError> {
     let name = clean_environment_name(&input.name);
-    let now = Utc::now().to_rfc3339();
     Ok(state.database.with_connection(|connection| {
-        let collection_id = environment_owner(connection, &input.environment_id)?
-            .ok_or_else(environment_not_found)?;
-        if private_name(connection, &input.environment_id)?.is_some() {
+        let environment_id = input.environment_id;
+        environment_owner(connection, &environment_id)?.ok_or_else(environment_not_found)?;
+        if values::target(
+            connection,
+            &VariableTarget::Environment {
+                environment_id: environment_id.clone(),
+            },
+        )?
+        .is_some()
+        {
             return values::private::apply(
                 connection,
                 PrivateEnvironmentAction::Rename {
-                    environment_id: input.environment_id,
+                    environment_id,
                     name,
                 },
-            )
-            .map(drop);
+            );
         }
-        repository::mutate(connection, &collection_id, |connection| {
-            connection.execute(
-                "UPDATE environments SET name = ?, updated_at = ? WHERE id = ?",
-                params![name, now, input.environment_id],
-            )?;
-            Ok(())
-        })
+        connection.execute(
+            "UPDATE environments SET name = ?, updated_at = ? WHERE id = ?",
+            params![name, Utc::now().to_rfc3339(), environment_id],
+        )?;
+        Ok(environment_id)
     })?)
 }
 
@@ -305,32 +308,44 @@ pub fn delete_environment(
     environment_id: String,
     state: State<'_, AppState>,
 ) -> Result<(), CommandError> {
-    Ok(state.database.with_connection(|connection| {
-        if private_name(connection, &environment_id)?.is_some() {
-            return values::private::apply(
-                connection,
-                PrivateEnvironmentAction::Delete { environment_id },
-            )
-            .map(drop);
-        }
-        let Some(collection_id) = environment_owner(connection, &environment_id)? else {
-            return Ok(());
-        };
-        repository::mutate(connection, &collection_id, |connection| {
-            let archived = connection.execute(
-                "UPDATE environments SET archived = 1 WHERE id = ?
+    Ok(state
+        .database
+        .with_connection(|connection| delete_environment_files(connection, environment_id))?)
+}
+
+pub(crate) fn delete_environment_files(
+    connection: &mut Connection,
+    environment_id: String,
+) -> Result<(), StorageError> {
+    if private_name(connection, &environment_id)?.is_some() {
+        return values::private::apply(
+            connection,
+            PrivateEnvironmentAction::Delete { environment_id },
+        )
+        .map(drop);
+    }
+    let Some(collection_id) = environment_owner(connection, &environment_id)? else {
+        return Ok(());
+    };
+    repository::mutate(connection, &collection_id, |connection| {
+        let archived = connection.execute(
+            "UPDATE environments SET archived = 1 WHERE id = ?
                  AND collection_id IN (SELECT collection_id FROM repository_links)",
+            params![environment_id],
+        )?;
+        if archived > 0 {
+            connection.execute(
+                "DELETE FROM repository_variables WHERE collection_id=? AND scope_id=?",
+                [&collection_id, &environment_id],
+            )?;
+        } else {
+            connection.execute(
+                "DELETE FROM environments WHERE id = ?",
                 params![environment_id],
             )?;
-            if archived == 0 {
-                connection.execute(
-                    "DELETE FROM environments WHERE id = ?",
-                    params![environment_id],
-                )?;
-            }
-            Ok(())
-        })
-    })?)
+        }
+        Ok(())
+    })
 }
 
 #[tauri::command(async)]
@@ -413,24 +428,88 @@ pub fn list_variables(
         .with_read_connection(|connection| read_variables(connection, &target))?)
 }
 
+#[derive(serde::Serialize, specta::Type)]
+pub struct ScopedVariables {
+    global: Vec<VariableEntry>,
+    collection: Vec<VariableEntry>,
+    environment: Vec<VariableEntry>,
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn request_variables(
+    collection_id: String,
+    environment_id: Option<String>,
+    keys: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<ScopedVariables, CommandError> {
+    Ok(state.database.with_read_connection(|db| {
+        read_request_variables(db, collection_id, environment_id, &keys)
+    })?)
+}
+
+fn read_request_variables(
+    db: &Connection,
+    collection_id: String,
+    environment_id: Option<String>,
+    keys: &[String],
+) -> Result<ScopedVariables, StorageError> {
+    let keys = serde_json::to_string(keys)?;
+    let tx = db.unchecked_transaction()?;
+    let load = |target| read_selected_variables(&tx, &target, Some(&keys));
+    let rows = ScopedVariables {
+        global: load(VariableTarget::Global)?,
+        collection: load(VariableTarget::Collection { collection_id })?,
+        environment: match environment_id {
+            Some(environment_id) => load(VariableTarget::Environment { environment_id })?,
+            None => Vec::new(),
+        },
+    };
+    tx.commit()?;
+    Ok(rows)
+}
+
 pub(crate) fn read_variables(
     connection: &Connection,
     target: &VariableTarget,
 ) -> Result<Vec<VariableEntry>, StorageError> {
+    read_selected_variables(connection, target, None)
+}
+
+fn read_selected_variables(
+    connection: &Connection,
+    target: &VariableTarget,
+    keys: Option<&str>,
+) -> Result<Vec<VariableEntry>, StorageError> {
     if let Some(target) = values::target(connection, target)? {
-        return values::list(connection, &target);
+        return values::list(connection, &target, keys);
     }
-    let (scope, collection_id, environment_id) = target.columns();
-    let mut statement = connection.prepare_cached(
-        "SELECT key, current_value, enabled, sensitive
-         FROM variables
-         WHERE scope = ?1 AND collection_id IS ?2 AND environment_id IS ?3
-           AND NOT EXISTS (
-               SELECT 1 FROM environments WHERE id = ?3 AND archived = 1
-           )
-         ORDER BY key",
-    )?;
-    let rows = statement.query_map(params![scope, collection_id, environment_id], |row| {
+    // Literal scopes let SQLite use the partial unique indexes. For globals
+    // it otherwise prefers scanning the context index for every global key.
+    let (source, id) = match target {
+        VariableTarget::Global => (
+            "variables INDEXED BY ux_variables_global_key WHERE scope='global' AND ?1 IS NULL",
+            None,
+        ),
+        VariableTarget::Collection { collection_id } => (
+            "variables WHERE scope='collection' AND collection_id=?1",
+            Some(collection_id),
+        ),
+        VariableTarget::Environment { environment_id } => (
+            "variables WHERE scope='environment' AND environment_id=?1
+             AND NOT EXISTS (SELECT 1 FROM environments WHERE id=?1 AND archived=1)",
+            Some(environment_id),
+        ),
+    };
+    let filter = if keys.is_some() {
+        " AND key IN (SELECT value FROM json_each(?2))"
+    } else {
+        ""
+    };
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT key,current_value,enabled,sensitive FROM {source}{filter} ORDER BY rowid"
+    ))?;
+    let read = |row: &rusqlite::Row<'_>| {
         Ok(VariableEntry {
             key: row.get(0)?,
             value: row.get(1)?,
@@ -440,7 +519,11 @@ pub(crate) fn read_variables(
             presentation: None,
             required_secret: None,
         })
-    })?;
+    };
+    let rows = match keys {
+        Some(keys) => statement.query_map(params![id, keys], read)?,
+        None => statement.query_map([id], read)?,
+    };
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(StorageError::from)
 }
@@ -493,8 +576,7 @@ pub fn save_shared_variable(
     })?)
 }
 
-/// Linked edits replace one .local.json file per scope. Other scopes use the
-/// SQLite transaction.
+/// Linked edits keep values local and declare new keys in shared scopes.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn apply_variable_changes(
@@ -995,6 +1077,34 @@ mod tests {
 
     fn pair(key: &str, value: &str) -> (String, String) {
         (key.to_string(), value.to_string())
+    }
+
+    #[test]
+    fn request_editor_keeps_shadowed_rows_and_filters_unreferenced_keys() {
+        let mut db = connection_with_targets();
+        let changes = [
+            VariableTarget::Global,
+            collection_target(),
+            environment_target(),
+        ]
+        .map(|target| VariableChange {
+            baseline: None,
+            target,
+            upserts: vec![entry("host", "test"), entry("unused", "omit")],
+            deletes: vec![],
+        });
+        apply_changes(&mut db, &changes, "now").unwrap();
+        let rows = read_request_variables(
+            &db,
+            "col".into(),
+            Some("env".into()),
+            &["host".into(), "missing".into()],
+        )
+        .unwrap();
+        for scope in [rows.global, rows.collection, rows.environment] {
+            assert_eq!(scope.len(), 1);
+            assert_eq!(scope[0].key, "host");
+        }
     }
 
     #[test]

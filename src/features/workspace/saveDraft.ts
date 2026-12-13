@@ -31,9 +31,10 @@ export async function saveDraft(
         tree: updateRequestNode(state.tree, request),
       }));
     }
+    let resolved = false;
     if (result.refresh) {
       const { applyRepositoryRefresh } = await import("./repositoryWorkspace");
-      await applyRepositoryRefresh(result.refresh);
+      resolved = await applyRepositoryRefresh(result.refresh);
     }
     if (result.status === "failed") {
       const state = useWorkspaceStore.getState();
@@ -48,7 +49,7 @@ export async function saveDraft(
             : tab,
         ),
       }));
-    } else if (draft) {
+    } else if (draft && !resolved) {
       await useWorkspaceStore.getState().resolveActiveRequest();
     }
   } catch (error) {

@@ -1061,7 +1061,6 @@ mod tests {
             let mut preview = repository::publish_preview(connection, &source).unwrap();
             preview[1].private_environment = false;
             preview[1].shared_keys.insert("host".into());
-            preview[1].secret_keys.insert("token".into());
             let linked = repository::connect(connection, &root, true, Some((&source, &preview)))
                 .unwrap();
             std::fs::write(
@@ -1079,21 +1078,30 @@ mod tests {
         });
 
         let collection = directory.join("Shop.postman_collection.json");
-        let environment = directory.join("Shop - Environment.postman_environment.json");
+        // Linked environments take their name from the repository file stem.
+        let environment = directory.join("Shop - environment.postman_environment.json");
         let result = export_file(
             &app.state,
             &collection_id,
             &collection,
             include_environments,
         );
-        assert!(!directory
-            .join("Shop - prod.postman_environment.json")
-            .exists());
+        // A direct lookup can hide case mismatches on macOS and Windows.
+        let exported = std::fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.to_string_lossy()
+                    .ends_with(".postman_environment.json")
+            })
+            .collect::<Vec<_>>();
         let collection = std::fs::read_to_string(collection);
-        let environment = include_environments.then(|| std::fs::read_to_string(environment));
+        let environment = include_environments.then_some(environment);
+        let contents = environment.as_ref().map(std::fs::read_to_string);
         std::fs::remove_dir_all(directory).unwrap();
         assert_eq!(result.unwrap(), u32::from(include_environments));
-        (collection.unwrap(), environment.map(Result::unwrap))
+        assert_eq!(exported, environment.as_slice());
+        (collection.unwrap(), contents.map(Result::unwrap))
     }
 
     #[test]

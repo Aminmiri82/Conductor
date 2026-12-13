@@ -41,53 +41,80 @@ function postmanCollection(name: string, item: unknown[]) {
   });
 }
 
-export const fixtures = {
-  linkedRepository: ({ echoUrl }: FixtureEnv) => {
-    const uuid = (n: number) =>
-      `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-    const files: Record<string, string> = {};
-    const folders = Array.from({ length: 15 }, (_, f) => {
-      const id = uuid(f + 1);
-      const requests = Object.fromEntries(
-        Array.from({ length: 20 }, (_, r) => [
-          `request-${f}-${r}`,
-          {
-            id: uuid(100 + f * 20 + r),
-            name: `Request ${f}.${r}`,
-            method: "GET",
-            position: r * 1024,
-            url: `${echoUrl}/folders/${f}/items/${r}`,
-            headers: [
-              { key: "Accept", value: "application/json", enabled: true },
-            ],
-          },
-        ]),
-      );
-      files[`.conductor/requests/folder-${f}.json`] = JSON.stringify(
-        { folderId: id, requests },
-        null,
-        2,
-      );
-      return { id, name: `Folder ${f}`, position: f * 1024 };
-    });
-    files[".conductor/collection.json"] = JSON.stringify({
-      conductorFormat: 2,
-      id: uuid(0),
-      name: "Perf repository",
-      folders,
-    });
-    for (let e = 0; e < 3; e++) {
-      const id = uuid(500 + e);
-      files[`.conductor/variables/environments/env-${e}.json`] = JSON.stringify(
+const linkedRepository = ({ echoUrl }: FixtureEnv) => {
+  const uuid = (n: number) =>
+    `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const files: Record<string, string> = {};
+  const folders = Array.from({ length: 15 }, (_, f) => {
+    const id = uuid(f + 1);
+    const requests = Object.fromEntries(
+      Array.from({ length: 20 }, (_, r) => [
+        `request-${f}-${r}`,
         {
-          $id: id,
-          $name: `Environment ${e}`,
-          baseUrl: echoUrl,
+          id: uuid(100 + f * 20 + r),
+          name: `Request ${f}.${r}`,
+          method: "GET",
+          position: r * 1024,
+          url: `${echoUrl}/folders/${f}/items/${r}`,
+          headers: [
+            { key: "Accept", value: "application/json", enabled: true },
+          ],
         },
-      );
-    }
-    return { files, info: {} };
-  },
+      ]),
+    );
+    files[`.conductor/requests/folder-${f}.json`] = JSON.stringify(
+      { folderId: id, requests },
+      null,
+      2,
+    );
+    return { id, name: `Folder ${f}`, position: f * 1024 };
+  });
+  files[".conductor/collection.json"] = JSON.stringify({
+    conductorFormat: 2,
+    id: uuid(0),
+    name: "Perf repository",
+    folders,
+  });
+  for (let e = 0; e < 3; e++) {
+    const id = uuid(500 + e);
+    files[`.conductor/variables/environments/env-${e}.json`] = JSON.stringify({
+      $id: id,
+      $name: `Environment ${e}`,
+      baseUrl: echoUrl,
+    });
+  }
+  return { files, info: {} };
+};
+
+function checkout({ echoUrl }: FixtureEnv, dense = true) {
+  const { files } = linkedRepository({ echoUrl });
+  const values = Object.fromEntries(
+    Array.from({ length: dense ? 500 : 2 }, (_, i) => [
+      "key" + i,
+      "value-" + i,
+    ]),
+  );
+  files[".conductor/variables/collection/collection.json"] =
+    JSON.stringify(values);
+  for (let e = 0; e < 3; e++)
+    files[`.conductor/variables/environments/env-${e}.json`] = JSON.stringify({
+      ...values,
+      baseUrl: echoUrl,
+    });
+  const group = ".conductor/requests/folder-0.json";
+  files[group] = files[group]
+    .replace(echoUrl, "{{baseUrl}}")
+    .replace("/items/0", "/items/{{key0}}");
+  return { files, info: { echoUrl } };
+}
+
+export const fixtures = {
+  linkedRepository,
+  activeCheckout: checkout,
+  secondCheckout: checkout,
+  thirdCheckout: checkout,
+  smallCheckout: (env: FixtureEnv) => checkout(env, false),
+  replacementCheckout: checkout,
 
   /**
    * A "Large response" request (10 MB of JSON from the echo server) at the

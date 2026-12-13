@@ -1,15 +1,13 @@
-import { Globe, Lock, Pencil, Trash2, Undo2 } from "lucide-react";
+import { Globe, Lock, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { VariableEntry, VariableTarget } from "@/features/types";
 
 export type PublicEdit = {
   target: VariableTarget;
   key: string;
-} & (
-  | { kind: "edit" }
-  | { kind: "makePublic"; value: string }
-  | { kind: "makePrivate"; value: string }
-);
+  kind: "remove" | "makePublic" | "makePrivate";
+  value: string;
+};
 
 export function VariableActions({
   variable,
@@ -47,22 +45,20 @@ export function VariableActions({
       icon: Lock,
       run: () => onEdit({ kind: "makePrivate", target, key, value }),
     });
-  }
-  if (presentation?.editShared) {
     actions.push({
-      title: "Edit public value",
-      icon: Pencil,
-      run: () => onEdit({ kind: "edit", target, key }),
+      title: "Remove public value",
+      icon: Trash2,
+      run: () => onEdit({ kind: "remove", target, key, value }),
     });
   }
-  if (onRemove && !missing && presentation?.removal !== "none") {
+  if (onRemove && presentation?.removal !== "none") {
     actions.push({
       title: reset
-        ? "Use public value"
+        ? "Restore public value"
         : presentation
           ? "Remove private value"
           : "Remove variable",
-      icon: reset ? Undo2 : Trash2,
+      icon: Trash2,
       run: onRemove,
     });
   }
@@ -71,7 +67,11 @@ export function VariableActions({
       key={title}
       variant="ghost"
       size="icon"
-      className="size-6 shrink-0 text-[var(--app-dim)]"
+      className={
+        Icon === Trash2
+          ? "size-6 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+          : "size-6 text-muted-foreground hover:text-foreground"
+      }
       title={title}
       aria-label={key ? `${title} for ${key}` : title}
       disabled={disabled}
@@ -80,7 +80,7 @@ export function VariableActions({
         run();
       }}
     >
-      <Icon className="size-3.5" />
+      <Icon className="size-4" />
     </Button>
   ));
 }

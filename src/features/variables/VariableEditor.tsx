@@ -12,6 +12,7 @@ import {
   CellInput,
   CheckboxCell,
   HeaderRow,
+  TableFrame,
   Row,
 } from "@/components/EditableTable";
 import { openSettings } from "@/features/shell/openSettings";
@@ -32,6 +33,7 @@ import { VariableOrigin } from "@/features/variables/VariableOrigin";
 import {
   applyRequestVariableChanges,
   requestVariableChanges,
+  overlayVariableEdits,
   requestVariableRows,
   type ScopedVariables,
   type RemovedVariable,
@@ -98,31 +100,21 @@ const scopeOptions = [
   ["global", "Global"],
 ] as const satisfies readonly (readonly [VariableScope, string])[];
 
-const columns =
-  "grid-cols-[24px_minmax(80px,.8fr)_106px_minmax(178px,1.5fr)_36px_80px]";
-
 type Session = {
+  names: string[];
   stored: ScopedVariables;
   edits: ReadonlyMap<string, RequestVariableRow>;
   removed: readonly RemovedVariable[];
 };
 
-async function loadScopedVariables(
+function loadScopedVariables(
   collectionId: string,
-  environmentId: string | null | undefined,
+  environmentId: string | undefined,
+  names: string[],
 ): Promise<ScopedVariables> {
-  const [global, collection, environment] = await Promise.all([
-    api.listVariables({ scope: "global" }),
-    api.listVariables({ scope: "collection", collectionId }),
-    environmentId
-      ? api.listVariables({ scope: "environment", environmentId })
-      : Promise.resolve([]),
-  ]);
-  return {
-    global,
-    collection,
-    environment,
-  };
+  return names.length
+    ? api.requestVariables(collectionId, environmentId ?? null, names)
+    : Promise.resolve({ global: [], collection: [], environment: [] });
 }
 
 // Memoized so typing in the URL re-renders this table only when the set of
@@ -149,6 +141,9 @@ const VariableEditor = memo(function VariableEditor({
   const environmentId = activeEnvironment?.id;
   const [shown, setShown] = useState<Session>();
   const [loadError, setLoadError] = useState<string>();
+  const [reloadVersion, setReloadVersion] = useState(0);
+  const retryAfterSave = useRef(false);
+  const retryLoad = () => setReloadVersion((n) => n + 1);
   const session = useRef<Session | undefined>(undefined);
 
   function commit(next: Session) {
@@ -197,9 +192,13 @@ const VariableEditor = memo(function VariableEditor({
     );
     if (result.needsReload) {
       try {
-        stored = await loadScopedVariables(collectionId, environmentId);
+        stored = await loadScopedVariables(
+          collectionId,
+          environmentId,
+          submitted.names,
+        );
       } catch (error) {
-        useWorkspaceStore.getState().setError(error);
+        setLoadError(String(error));
       }
     }
     const latest = session.current ?? submitted;
@@ -210,10 +209,15 @@ const VariableEditor = memo(function VariableEditor({
       else if (next) edits.set(key, { ...next, originalScope: row.scope });
     }
     commit({
+      names: submitted.names,
       stored,
       edits,
       removed: latest.removed.filter((row) => !submitted.removed.includes(row)),
     });
+    if (retryAfterSave.current) {
+      retryAfterSave.current = false;
+      retryLoad();
+    }
     return true;
   }
 
@@ -223,47 +227,81 @@ const VariableEditor = memo(function VariableEditor({
   useEffect(() => trackVariableAutosave(autosaver), [autosaver]);
 
   useEffect(() => {
-    let mounted = true;
-    async function reload() {
-      if (!(await flushVariableEdits()) || !mounted) {
-        if (mounted)
-          setLoadError("Save or correct pending variable edits first.");
+    let generation = 0;
+    let timer: number | undefined;
+    async function reload(current: number) {
+      const saved = await flushVariableEdits();
+      if (current !== generation) return;
+      if (!saved) {
+        retryAfterSave.current = true;
+        setLoadError("Save pending edits first.");
         return;
       }
+      retryAfterSave.current = false;
       const before = session.current;
-      const stored = await loadScopedVariables(collectionId, environmentId);
-      if (mounted && session.current === before) {
-        commit({ stored, edits: new Map(), removed: [] });
+      const stored = await loadScopedVariables(
+        collectionId,
+        environmentId,
+        variableNames,
+      );
+      if (current !== generation) return;
+      if (session.current !== before) {
+        timer = window.setTimeout(load, VARIABLE_AUTOSAVE.delayMs);
+        return;
       }
+      setLoadError(undefined);
+      commit({ names: variableNames, stored, edits: new Map(), removed: [] });
     }
     function load() {
-      void reload().catch((error) => {
-        if (mounted) {
-          setLoadError(String(error));
-          useWorkspaceStore.getState().setError(error);
-        }
+      window.clearTimeout(timer);
+      const current = ++generation;
+      void reload(current).catch((error) => {
+        if (current !== generation) return;
+        setLoadError(String(error));
       });
     }
-    load();
+    if (session.current && session.current.names !== variableNames)
+      timer = window.setTimeout(load, 150);
+    else load();
     window.addEventListener("conductor:variables-closed", load);
     return () => {
-      mounted = false;
+      generation++;
+      window.clearTimeout(timer);
       window.removeEventListener("conductor:variables-closed", load);
     };
-  }, [collectionId, collectionVersion, environmentId]);
+  }, [
+    collectionId,
+    collectionVersion,
+    environmentId,
+    variableNames,
+    reloadVersion,
+  ]);
 
-  const rows = useMemo(
+  const stored = shown?.stored;
+  const removed = shown?.removed;
+  const names = shown?.names;
+  const baseRows = useMemo(
     () =>
-      shown
+      stored && removed && names
         ? requestVariableRows(
-            variableNames,
-            applyRequestVariableChanges(shown.stored, [], shown.removed),
+            names,
+            applyRequestVariableChanges(stored, [], removed),
             Boolean(environmentId),
-            shown.edits,
           )
         : [],
-    [shown, variableNames, environmentId],
+    [names, stored, removed, environmentId],
   );
+  const rows = useMemo(() => {
+    if (!shown) return [];
+    const visible = overlayVariableEdits(baseRows, shown.edits);
+    // Keep the table stable while typing. On failure retain only current
+    // references and unsaved rows that the user can still correct.
+    if (!loadError || shown.names === variableNames) return visible;
+    const current = new Set(variableNames);
+    return visible.filter(
+      (row) => current.has(row.key) || shown.edits.has(row.key),
+    );
+  }, [shown, baseRows, loadError, variableNames]);
 
   const focusInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -302,13 +340,13 @@ const VariableEditor = memo(function VariableEditor({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-[var(--app-line)] px-4 py-1.5 text-xs">
-        <div className="flex min-w-0 flex-1 items-center gap-1 text-[var(--app-dim)]">
-          <span className="truncate" title={activeEnvironment?.name}>
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-1.5 text-xs">
+        <div className="flex min-w-0 flex-[1_1_10rem] items-center gap-1 text-muted-foreground">
+          <span
+            className="truncate font-medium text-foreground"
+            title={activeEnvironment?.name}
+          >
             {activeEnvironment?.name ?? "No environment"}
-          </span>
-          <span className="shrink-0">
-            · {linked ? "Edits save privately" : "Autosave on"}
           </span>
         </div>
         <SaveState status={status} onRetry={() => void autosaver.flush()} />
@@ -331,20 +369,35 @@ const VariableEditor = memo(function VariableEditor({
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <div className="p-4">
-          <div className="overflow-x-auto border border-[var(--app-line)] bg-[var(--app-panel)]">
-            <HeaderRow columns={columns} className="h-9">
+          <TableFrame className="grid grid-cols-[28px_minmax(80px,.8fr)_116px_minmax(120px,1.5fr)_36px_auto]">
+            <HeaderRow columns="grid-cols-subgrid" className="col-span-full">
               <div>
                 <span className="sr-only">Enabled</span>
               </div>
-              <div>Key</div>
-              <div>Scope</div>
-              <div>Value</div>
+              <div className="px-2">Key</div>
+              <div className="px-1">Scope</div>
+              <div className="px-2">Value</div>
               <div>Mask</div>
               <div />
             </HeaderRow>
-            {!shown ? (
-              <p role="status" className="p-3 text-xs">
-                {loadError ?? "Loading variables…"}
+            {loadError && (
+              <p
+                role="alert"
+                className="col-span-full p-3 text-xs text-destructive"
+              >
+                {loadError}{" "}
+                <button type="button" className="underline" onClick={retryLoad}>
+                  Retry loading
+                </button>
+              </p>
+            )}
+            {loadError && !rows.length ? null : !shown ||
+              (shown.names !== variableNames && !rows.length) ? (
+              <p
+                role="status"
+                className="col-span-full p-3 text-xs text-muted-foreground"
+              >
+                Loading variables…
               </p>
             ) : rows.length ? (
               rows.map((row) => {
@@ -354,8 +407,8 @@ const VariableEditor = memo(function VariableEditor({
                 return (
                   <Row
                     key={row.key}
-                    columns={columns}
-                    className="focus-within:bg-[var(--app-panel-2)]"
+                    columns="grid-cols-subgrid"
+                    className="col-span-full"
                   >
                     {row.origin === "missingSecret" && !row.value ? (
                       <div />
@@ -373,7 +426,7 @@ const VariableEditor = memo(function VariableEditor({
                       >
                         {row.key}
                       </div>
-                      <VariableOrigin origin={row.origin} />
+                      <VariableOrigin variable={row} />
                     </div>
                     <Select
                       value={row.scope}
@@ -387,7 +440,7 @@ const VariableEditor = memo(function VariableEditor({
                     >
                       <SelectTrigger
                         aria-label={`Scope for ${row.key}`}
-                        className="h-8 w-full min-w-0 gap-0.5 rounded-none border-0 bg-transparent px-1 text-xs shadow-none focus:ring-0"
+                        className="h-8 w-full min-w-0 gap-0.5 rounded-none border-0 bg-transparent px-1 text-xs shadow-none focus-visible:ring-inset dark:bg-transparent"
                       >
                         <SelectValue />
                       </SelectTrigger>
@@ -404,7 +457,7 @@ const VariableEditor = memo(function VariableEditor({
                       </SelectContent>
                     </Select>
                     <CellInput
-                      className="px-1.5 md:text-xs"
+                      className="truncate px-2 focus:text-clip"
                       value={row.value}
                       aria-label={`Value for ${row.key}`}
                       type={masked ? "password" : "text"}
@@ -413,7 +466,7 @@ const VariableEditor = memo(function VariableEditor({
                       onBlur={() => void autosaver.flush()}
                       placeholder={
                         row.origin === "missingSecret"
-                          ? "Enter required secret"
+                          ? "Enter private value"
                           : undefined
                       }
                       onChange={(event) =>
@@ -454,11 +507,11 @@ const VariableEditor = memo(function VariableEditor({
                 );
               })
             ) : (
-              <div className="px-3 py-8 text-center text-xs text-[var(--app-dim)]">
-                No {"{{variables}}"} found in this request.
+              <div className="col-span-full px-3 py-8 text-center text-xs text-[var(--app-dim)]">
+                No variables in this request
               </div>
             )}
-          </div>
+          </TableFrame>
         </div>
       </ScrollArea>
       {sharedEdit ? (
@@ -540,10 +593,7 @@ function useRequestVariableNames(requestId: string): string[] {
 
   // Joined into one string so an unchanged set keeps the same array.
   const joined = useMemo(
-    () =>
-      [...new Set([...lineNames, ...bodyNames, ...scriptNames])]
-        .sort((a, b) => a.localeCompare(b))
-        .join("\0"),
+    () => [...new Set([...lineNames, ...bodyNames, ...scriptNames])].join("\0"),
     [lineNames, bodyNames, scriptNames],
   );
   return useMemo(() => (joined ? joined.split("\0") : []), [joined]);

@@ -39,6 +39,7 @@ import type {
 } from "@/features/types";
 
 let repositoryRefreshInFlight: Promise<void> | undefined;
+let globalRefresh: Promise<void> | undefined;
 let previewGeneration = 0;
 
 export function waitForRepositoryRefresh() {
@@ -163,25 +164,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   refreshRepositories: async () => {
-    if (repositoryRefreshInFlight) return repositoryRefreshInFlight;
-    const linked = get().collections.filter(
-      (collection) => collection.repository,
-    );
-    if (!linked.length) return;
-    set({ refreshingRepositories: true });
-    repositoryRefreshInFlight = api
-      .refreshRepositories(linked)
-      .then(async (refresh) => {
-        const { applyRepositoryRefresh } =
-          await import("./repositoryWorkspace");
-        await applyRepositoryRefresh(refresh);
-      })
-      .catch((error) => set({ error: String(error) }))
+    if (globalRefresh) return globalRefresh;
+    if (!get().collections.some((c) => c.repository)) return;
+    globalRefresh = queueRefresh(async () => {
+      const linked = get().collections.filter((c) => c.repository);
+      if (linked.length)
+        await applyRefresh(await api.refreshRepositories(linked));
+    })
+      .catch((error) => get().setError(error))
       .finally(() => {
-        repositoryRefreshInFlight = undefined;
-        set({ refreshingRepositories: false });
+        globalRefresh = undefined;
       });
-    await repositoryRefreshInFlight;
+    await globalRefresh;
   },
 
   openRepository: async (root, action) => {
@@ -190,9 +184,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   relinkRepository: async (collectionId, root) => {
-    await repositoryRefreshInFlight;
-    set({ collections: await api.relinkRepository(collectionId, root) });
-    await get().refreshRepositories();
+    await queueRefresh(async () => {
+      await applyRefresh(await api.relinkRepository(collectionId, root));
+    });
   },
 
   loadEnvironments: async () => {
@@ -360,7 +354,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (
       tab?.dirty &&
       getDraft(requestId)?.repositoryRevision &&
-      !(await confirm("Discard the unsaved request draft?", {
+      !(await confirm("Discard this draft?", {
         kind: "warning",
       }))
     )
@@ -633,7 +627,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       return false;
     } finally {
       if (includeValues && request.repositoryRevision)
-        await refreshAfterAction();
+        await refreshAfterAction(request.collectionId);
     }
   },
 
@@ -650,6 +644,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       sendingRequestIds: new Set(state.sendingRequestIds).add(request.id),
       error: undefined,
     }));
+    let resolved = false;
     const finishSending = () =>
       set((state) => {
         const sendingRequestIds = new Set(state.sendingRequestIds);
@@ -670,9 +665,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       if (get().activeRequestId === request.id) set({ error: String(error) });
     } finally {
       finishSending();
-      if (request.repositoryRevision) await refreshAfterAction();
+      if (request.repositoryRevision)
+        resolved = await refreshAfterAction(request.collectionId);
     }
-    await get().resolveActiveRequest();
+    if (!resolved) await get().resolveActiveRequest();
   },
 
   toggleSidebar: () =>
@@ -684,10 +680,53 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   clearError: () => set({ error: undefined }),
 }));
 
-async function refreshAfterAction() {
-  // A refresh already under way may have started before the command updated the cache.
-  await repositoryRefreshInFlight;
-  await useWorkspaceStore.getState().refreshRepositories();
+// Focus events may coalesce. A command completion must run after any older
+// refresh, even if the older refresh targeted the same collection.
+function queueRefresh(run: () => Promise<void>) {
+  const task = (repositoryRefreshInFlight ?? Promise.resolve()).then(run);
+  const tail = task
+    .catch(() => {})
+    .finally(() => {
+      if (repositoryRefreshInFlight === tail) {
+        repositoryRefreshInFlight = undefined;
+        useWorkspaceStore.setState({ refreshingRepositories: false });
+      }
+    });
+  repositoryRefreshInFlight = tail;
+  useWorkspaceStore.setState({ refreshingRepositories: true });
+  return task;
+}
+
+async function applyRefresh(refresh: import("@/bindings").RepositoryRefresh) {
+  const { applyRepositoryRefresh } = await import("./repositoryWorkspace");
+  return applyRepositoryRefresh(refresh);
+}
+
+export async function refreshAfterAction(
+  collectionId: string,
+  reloadEnvironments = false,
+) {
+  let resolved = false;
+  await queueRefresh(async () => {
+    const state = useWorkspaceStore.getState();
+    const link = state.collections.find(
+      (c) => c.id === collectionId,
+    )?.repository;
+    let needsEnvironmentList = reloadEnvironments;
+    try {
+      if (!link) return;
+      const refresh = await api.refreshRepository(
+        collectionId,
+        link.issue,
+        link.usingCache,
+      );
+      resolved = await applyRefresh(refresh);
+      if (refresh.changedEnvironmentIds.length) needsEnvironmentList = false;
+    } finally {
+      if (needsEnvironmentList) await state.loadEnvironments();
+    }
+  }).catch((error) => useWorkspaceStore.getState().setError(error));
+  return resolved;
 }
 
 function environmentUnavailable(collectionId: string) {
@@ -709,7 +748,7 @@ async function ensureCurrentContext(request: RequestDetail) {
   }
   if (environmentUnavailable(request.collectionId)) {
     throw new Error(
-      "The selected environment is unavailable. Choose an environment or explicitly select No environment.",
+      "Environment unavailable. Choose another or select No environment.",
     );
   }
 }

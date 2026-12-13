@@ -27,7 +27,7 @@ pub struct RepositoryPublishScope {
     pub environment_id: Option<String>,
     pub name: String,
     pub shared_keys: BTreeSet<String>,
-    pub secret_keys: BTreeSet<String>,
+    pub inline_keys: BTreeSet<String>,
     pub path: String,
     pub private_environment: bool,
     pub enabled_keys: BTreeSet<String>,
@@ -42,6 +42,10 @@ pub struct RepositoryPublishScope {
 pub enum RepositoryOpen {
     Open,
     Create,
+    Adopt {
+        source: String,
+        manifest: String,
+    },
     Link {
         source: String,
         preview: Vec<RepositoryPublishScope>,
@@ -400,6 +404,7 @@ pub enum SharedVariableChange {
     RequiredSecret,
     MakeShared { preview: SharePreview },
     MakePrivate { previous: String },
+    Remove { previous: String },
 }
 
 #[derive(PartialEq, Serialize, Deserialize, specta::Type)]
@@ -668,6 +673,7 @@ pub enum PrivateEnvironmentAction {
     },
     Share {
         environment_id: String,
+        keys: BTreeSet<String>,
         name: String,
         values: BTreeMap<String, String>,
     },

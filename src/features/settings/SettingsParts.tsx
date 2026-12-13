@@ -12,12 +12,12 @@ import { cn } from "@/lib/utils";
 
 export function SectionTitle({ title, sub }: { title: string; sub?: string }) {
   return (
-    <div className="mb-3">
-      <div className="text-sm font-semibold text-[var(--app-text)]">
-        {title}
-      </div>
+    <div className="mb-4">
+      <h2 className="text-base font-semibold text-foreground">{title}</h2>
       {sub ? (
-        <div className="mt-1 text-xs text-[var(--app-dim)]">{sub}</div>
+        <div className="mt-1 text-xs leading-5 text-muted-foreground">
+          {sub}
+        </div>
       ) : null}
     </div>
   );
@@ -33,11 +33,9 @@ export function SettingRow({
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 border-b border-[var(--app-line)] py-4">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t py-4">
       <div>
-        <div className="text-sm font-medium text-[var(--app-text)]">
-          {label}
-        </div>
+        <div className="text-sm font-medium text-foreground">{label}</div>
         <div className="mt-0.5 text-xs text-[var(--app-dim)]">{hint}</div>
       </div>
       {children}
@@ -87,7 +85,7 @@ export function Segmented<T extends string>({
   return (
     <div
       onKeyDown={navigateOptions}
-      className="flex shrink-0 border bg-[var(--app-panel-2)] p-0.5 text-xs"
+      className="inline-flex max-w-full flex-wrap divide-x overflow-hidden border text-xs"
       style={{
         borderColor: "var(--app-line)",
         borderRadius: "var(--app-radius)",
@@ -97,11 +95,11 @@ export function Segmented<T extends string>({
         <button
           key={id}
           className={cn(
-            "px-2.5 py-1 font-medium text-[var(--app-dim)]",
-            value === id &&
-              "bg-[var(--app-accent)] text-[var(--app-accent-fg)]",
+            "h-7 px-3 font-medium",
+            value === id
+              ? "bg-accent text-primary"
+              : "text-muted-foreground hover:text-foreground",
           )}
-          style={{ borderRadius: "var(--app-radius)" }}
           tabIndex={value === id ? 0 : -1}
           aria-pressed={value === id}
           onClick={() => onChange(id)}
@@ -116,16 +114,12 @@ export function Segmented<T extends string>({
 export const drawerAction =
   "size-6 text-[var(--app-dim)] hover:text-[var(--app-text)]";
 
-export const panelFrame =
-  "border border-[var(--app-line)] bg-[var(--app-panel)]";
-export const panelLabel =
-  "text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--app-dim)]";
-
 type ListDrawerItem = {
   id: string;
   name: string;
   // A dot before the name, e.g. the collection open in the sidebar.
   markTitle?: string;
+  icon?: ReactNode;
   badge?: ReactNode;
   aside?: ReactNode;
 };
@@ -172,12 +166,11 @@ export function ListDrawer({
   // Escape unmounts the name field, and the blur that follows must not save.
   const cancelled = useRef(false);
   return (
-    <div
-      className={cn("self-start overflow-hidden", panelFrame)}
-      style={{ borderRadius: "var(--app-radius-lg)" }}
-    >
-      <div className="flex h-8 items-center justify-between border-b border-[var(--app-line)] bg-[rgb(255_255_255/.02)] pr-1 pl-2.5">
-        <span className={panelLabel}>{title}</span>
+    <div className="self-start overflow-hidden rounded-lg border bg-card">
+      <div className="flex h-8 items-center justify-between border-b border-[var(--app-line)] bg-muted pr-1 pl-3">
+        <span className="text-xs font-medium text-muted-foreground">
+          {title}
+        </span>
         <span className="flex items-center">
           {actions}
           {onCreate ? (
@@ -192,7 +185,7 @@ export function ListDrawer({
                 onCreate();
               }}
             >
-              <Plus className="size-3.5" />
+              <Plus className="size-4" />
             </Button>
           ) : null}
         </span>
@@ -200,13 +193,14 @@ export function ListDrawer({
       {items.map((item) => {
         const selected = item.id === selectedId;
         const rowClass = cn(
-          "flex h-8 w-full items-center gap-2 border-l-2 border-transparent px-2.5 text-left text-xs text-[var(--app-dim)]",
-          selected &&
-            "border-[var(--app-accent)] bg-[color-mix(in_oklab,var(--app-accent)_12%,transparent)] text-[var(--app-text)]",
+          "flex h-8 w-full items-center gap-2 border-l-2 border-transparent px-2.5 text-left text-sm focus-visible:-outline-offset-2",
+          selected
+            ? "border-primary bg-accent text-foreground"
+            : "text-muted-foreground hover:bg-muted hover:text-foreground",
         );
         const mark = item.markTitle ? (
           <span
-            className="size-1.5 shrink-0 rounded-full bg-[var(--app-accent)]"
+            className="size-1.5 shrink-0 rounded-full bg-primary"
             title={item.markTitle}
           />
         ) : null;
@@ -214,6 +208,7 @@ export function ListDrawer({
           return (
             <div key={item.id} className={rowClass}>
               {mark}
+              {item.icon}
               <input
                 autoFocus
                 defaultValue={item.name}
@@ -244,19 +239,17 @@ export function ListDrawer({
         const row = (
           <button
             key={item.id}
-            className={cn(
-              rowClass,
-              "hover:bg-[var(--app-panel-2)] hover:text-[var(--app-text)]",
-            )}
+            className={rowClass}
             title={item.name}
             aria-current={selected ? "true" : undefined}
             onClick={() => onSelect(item.id)}
           >
             {mark}
+            {item.icon}
             <span className="min-w-0 flex-1 truncate">{item.name}</span>
             {item.badge}
             {item.aside !== undefined ? (
-              <span className="app-mono text-[11px] opacity-70">
+              <span className="app-mono text-xs text-muted-foreground">
                 {item.aside}
               </span>
             ) : null}
@@ -298,7 +291,7 @@ export function ListDrawer({
 }
 
 const titleClass =
-  "min-w-0 flex-1 truncate border border-transparent px-2 text-left text-base font-semibold text-[var(--app-text)]";
+  "h-8 min-w-24 flex-1 truncate border border-transparent px-2 text-left text-sm leading-[30px] font-semibold text-foreground";
 
 // A detail page's heading. With `onStartEdit` the name is the rename control:
 // click it to edit. Place it in a `-ml-2` row so the text lines up.
@@ -324,7 +317,7 @@ export function EditableTitle({
         autoFocus
         defaultValue={name}
         aria-label={label}
-        className="h-8 min-w-0 flex-1 border border-[var(--app-accent)] bg-[var(--app-panel-2)] px-2 text-base font-semibold text-[var(--app-text)] outline-none"
+        className={cn(titleClass, "border-primary bg-muted outline-none")}
         style={{ borderRadius: "var(--app-radius)" }}
         onFocus={(event) => {
           cancelled.current = false;

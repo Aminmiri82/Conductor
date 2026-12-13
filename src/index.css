@@ -6,6 +6,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
   --font-heading: var(--font-sans);
   --font-sans: "Geist Variable", sans-serif;
   --color-ring: var(--ring);
@@ -41,7 +43,7 @@
   --app-bg: #121016;
   --app-panel: #16131c;
   --app-panel-2: #1c1822;
-  --app-line: rgb(255 255 255 / 0.06);
+  --app-line: rgb(255 255 255 / 0.085);
   --app-text: #e8e8ea;
   --app-dim: #9b9ba2;
   --app-accent: #a78bfa;
@@ -58,12 +60,12 @@
   --app-delete-bg: rgb(252 165 165 / 0.1);
   --app-patch-bg: rgb(134 239 172 / 0.1);
   --app-query-bg: rgb(94 234 212 / 0.1);
-  --app-radius: 6px;
-  --app-radius-lg: 8px;
+  --app-radius: 4px;
+  --app-radius-lg: 5px;
   --app-mono:
     ui-monospace, "SFMono-Regular", "SF Mono", Consolas, "Liberation Mono",
     monospace;
-  --app-tab-transform: none;
+  --app-brand-transform: none;
   --app-brand-tracking: normal;
 
   --background: var(--app-bg);
@@ -82,18 +84,18 @@
   --accent-foreground: var(--app-text);
   --destructive: #ff6b6b;
   --border: var(--app-line);
-  --input: var(--app-line);
+  --input: color-mix(in oklab, var(--foreground) 15%, transparent);
   --ring: var(--app-accent);
   --radius: var(--app-radius-lg);
 }
 
 [data-theme="conductor"] {
-  --app-bg: #0b1018;
-  --app-panel: #0a0e16;
-  --app-panel-2: #0f1622;
-  --app-line: rgb(255 255 255 / 0.07);
+  --app-bg: #0e131b;
+  --app-panel: #0a0f16;
+  --app-panel-2: #141b25;
+  --app-line: rgb(255 255 255 / 0.105);
   --app-text: #dee3eb;
-  --app-dim: #7e8595;
+  --app-dim: #929bad;
   --app-accent: #ffb454;
   --app-accent-fg: #1a1208;
   --app-get: #7fcfff;
@@ -108,9 +110,9 @@
   --app-delete-bg: rgb(255 107 107 / 0.1);
   --app-patch-bg: rgb(126 237 184 / 0.1);
   --app-query-bg: rgb(94 230 214 / 0.1);
-  --app-radius: 3px;
-  --app-radius-lg: 4px;
-  --app-tab-transform: uppercase;
+  --app-radius: 2px;
+  --app-radius-lg: 3px;
+  --app-brand-transform: uppercase;
   --app-brand-tracking: 0.08em;
 }
 
@@ -137,13 +139,13 @@
   --app-query-bg: #b8f0ec;
   --app-radius: 0;
   --app-radius-lg: 0;
-  --app-tab-transform: uppercase;
+  --app-brand-transform: uppercase;
   --app-brand-tracking: 0.08em;
 }
 
 /*
  * Method colours. Put `data-method="GET"` (any case) on an element and style it
- * with `.method-badge` (text on a tinted chip) or `.method-field` (a bordered
+ * with `.method-label` (compact text) or `.method-field` (a bordered
  * control such as the method select). Other methods get no variables and fall
  * back to the plain defaults below.
  */
@@ -183,10 +185,13 @@
   --method-border: color-mix(in oklab, var(--app-query) 34%, transparent);
 }
 
-.method-badge {
+.method-label {
   color: var(--method-fg, var(--app-text));
+}
+
+/* Brutalist uses black method ink on solid swatches. */
+[data-theme="brutalist"] .method-label {
   background-color: var(--method-bg, transparent);
-  border-radius: var(--app-radius);
 }
 
 /* Unlayered on purpose: it must beat the select trigger's own utilities. */
@@ -201,6 +206,7 @@
     @apply border-border outline-ring/50;
   }
   body {
+    color-scheme: dark;
     @apply bg-background text-foreground antialiased;
     margin: 0;
     overflow: hidden;
@@ -209,15 +215,21 @@
     @apply font-sans;
     background: var(--background);
   }
-  html[data-theme="conductor"],
   html[data-theme="brutalist"] {
     font-family: var(--app-mono);
+  }
+  .lucide {
+    stroke-width: 1.65;
   }
   button,
   input,
   textarea,
   select {
     font: inherit;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
   }
   ::selection {
     background: color-mix(in oklab, var(--primary) 35%, transparent);
@@ -237,6 +249,10 @@
   .app-scroll::-webkit-scrollbar-thumb {
     background: rgb(255 255 255 / 0.1);
     border-radius: 4px;
+  }
+
+  .app-scroll::-webkit-scrollbar-thumb:hover {
+    background: rgb(255 255 255 / 0.24);
   }
 
   .app-scroll::-webkit-scrollbar-track {

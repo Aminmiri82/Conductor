@@ -1,5 +1,6 @@
 import type { RepositoryOpen } from "@/bindings";
 import { api } from "@/lib/tauri";
+import { useWorkspaceUiStore } from "./workspaceUiStore";
 import { mayDiscardDrafts } from "./discardDrafts";
 import {
   remapEnvironment,
@@ -17,7 +18,9 @@ export async function openRepository(root: string, action: RepositoryOpen) {
   if (!approved) return;
   await waitForRepositoryRefresh();
   const opened = await api.openRepository(root, action);
-  if ("source" in action) remapEnvironment(opened, action.source);
+  if (action.kind === "adopt")
+    useWorkspaceUiStore.getState().setActiveEnvironmentId(action.source, null);
+  else if ("source" in action) remapEnvironment(opened, action.source);
   const switched = await showCollection(opened, approved);
   await get().loadEnvironments();
   // Creation can finish while a new draft keeps the old collection selected.
