@@ -163,12 +163,6 @@ export function VariablesPane({
   const selectedEnvironmentId = selectedEnvironment?.id ?? "";
   const privateFile =
     scope === "environment" ? selectedEnvironment?.privateFile : undefined;
-  const sharedFile =
-    scope === "collection"
-      ? "variables/collection/collection.json"
-      : selectedEnvironment?.sharedFile;
-  const localFile =
-    privateFile ?? sharedFile?.replace(/\.json$/, ".local.json");
   const [dialog, setDialog] = useState<EnvironmentDialogMode>();
   const [moving, setMoving] = useState(false);
   const repositoryBacked = linked && scope !== "global";
@@ -565,7 +559,7 @@ export function VariablesPane({
     try {
       if (
         !(await confirm(
-          `Make “${selectedEnvironment.name}” private? Conductor will save your current values in ${localFile} and remove ${sharedFile}. Committing the deletion removes it for teammates. Earlier values remain in Git history.`,
+          `Make “${selectedEnvironment.name}” private? You’ll keep your values. Teammates lose this environment when they pull. Git history won’t change.`,
           { kind: "warning", okLabel: "Make private", cancelLabel: "Cancel" },
         ))
       )
@@ -620,11 +614,11 @@ export function VariablesPane({
       environments.find((e) => e.id === deletedId) ?? {};
     const confirmed = await confirm(
       file
-        ? `Delete .conductor/${file}? This deletes its local values.`
+        ? `Delete private environment “${name}” and its values?`
         : linked
-          ? `Delete environment "${name}"? This removes the public file and all private values on this device.`
-          : `Delete environment "${name}"?`,
-      { kind: "warning" },
+          ? `Delete “${name}” from the repository and its private values from this device?`
+          : `Delete environment “${name}”?`,
+      { kind: "warning", okLabel: "Delete", cancelLabel: "Cancel" },
     );
     if (!confirmed) return;
     try {
@@ -784,7 +778,7 @@ export function VariablesPane({
       </div>
       {variables.length ? null : (
         <div className="px-3 py-8 text-center text-xs text-muted-foreground">
-          No variables yet. Press <Kbd>⌘N</Kbd> to add one.
+          No variables
         </div>
       )}
     </TableFrame>
@@ -792,10 +786,7 @@ export function VariablesPane({
 
   return (
     <div>
-      <SectionTitle
-        title="Variables"
-        sub="Environment values override collection values, which override globals. Masking only affects this device."
-      />
+      <SectionTitle title="Variables" />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Segmented
           value={scope}
@@ -849,19 +840,6 @@ export function VariablesPane({
           {saveError}
         </p>
       ) : null}
-      {repositoryBacked && target ? (
-        <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--app-dim)]">
-          {sharedFile && (
-            <span className="truncate" title={`.conductor/${sharedFile}`}>
-              Public · <code>{sharedFile}</code>
-            </span>
-          )}
-          <span className="truncate" title={`.conductor/${localFile}`}>
-            {privateFile ? "Private environment" : "Private overrides"} ·{" "}
-            <code>{localFile}</code>
-          </span>
-        </div>
-      ) : null}
       {dialog ? (
         <EnvironmentDialog
           mode={dialog}
@@ -890,8 +868,7 @@ export function VariablesPane({
       ) : null}
       {scope !== "global" && !collections.length ? (
         <div className="border-t px-4 py-12 text-center text-sm text-muted-foreground">
-          Create or import a collection to add collection and environment
-          variables.
+          Create or import a collection first.
         </div>
       ) : null}
       {scope === "environment" && collections.length ? (
@@ -1034,10 +1011,7 @@ export function VariablesPane({
           </div>
         ) : (
           <div className="border-t px-4 py-12 text-center text-sm">
-            <div className="font-medium wrap-anywhere">
-              {selectedCollectionName ?? "This collection"} has no environments
-              yet.
-            </div>
+            <div className="font-medium wrap-anywhere">No environments</div>
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               <Button
                 onClick={(event) => {

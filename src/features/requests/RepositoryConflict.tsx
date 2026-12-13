@@ -71,7 +71,7 @@ export default function RepositoryConflict({
         disabled={saving}
         onClick={() => void resolveRepositoryConflict("reload")}
       >
-        {removed ? "Discard draft" : "Reload from repository"}
+        Discard draft
       </Button>
       <Button
         size="sm"
@@ -79,7 +79,7 @@ export default function RepositoryConflict({
         disabled={saving}
         onClick={() => void resolveRepositoryConflict("save-as-new")}
       >
-        {removed ? "Save as new request" : "Save draft as copy"}
+        {removed ? "Save as new request" : "Save a copy"}
       </Button>
       {comparison && (
         <Button
@@ -98,8 +98,8 @@ export default function RepositoryConflict({
       <span role="status" className="flex items-center gap-2">
         <AlertTriangle aria-hidden className="size-4 shrink-0" />
         {removed
-          ? "Removed from the repository. Your draft is still open."
-          : "The repository version changed. Your draft is still open."}
+          ? "Request removed from the repository."
+          : "Request changed in the repository."}
       </span>
       {removed ? (
         actions
@@ -121,11 +121,9 @@ export default function RepositoryConflict({
           }}
         >
           <DialogContent className="max-h-[90vh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl">
-            <DialogTitle>Compare request changes</DialogTitle>
+            <DialogTitle>Compare changes</DialogTitle>
             <DialogDescription>
-              Reload discards your draft. Saving a copy adds a request at the
-              collection root. Overwrite replaces the file entry. Expand a field
-              to view its raw contents, which may contain credentials.
+              Expanded fields may reveal credentials.
             </DialogDescription>
             <div className="divide-y divide-[var(--app-line)] text-xs">
               {fields.map(([key, label]) => {

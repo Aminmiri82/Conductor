@@ -402,7 +402,7 @@ pub(super) fn staging_directories(root: &Path) -> Result<Vec<PathBuf>, StorageEr
 }
 
 fn private_error() -> StorageError {
-    input("Cannot write private values. Make sure *.local.json and its temporary files are ignored by Git and untracked.")
+    input("*.local.json files and their temporary copies must be ignored by Git and untracked.")
 }
 
 fn read_file(root: &Path, path: &str) -> Result<(Option<Vec<u8>>, Entries), StorageError> {
@@ -1022,9 +1022,7 @@ impl Target {
         &self,
         connection: &Connection,
     ) -> Result<(String, Vec<u8>, Shared), StorageError> {
-        let stale = || {
-            input("The environment file changed. Refresh the repository before editing its variables.")
-        };
+        let stale = || input("Environment changed. Refresh the repository.");
         let path: String = connection
             .prepare_cached(
                 "SELECT path FROM repository_files
@@ -1159,7 +1157,9 @@ pub(crate) fn edit_shared(
                 )));
             }
             if before.values.get(key) != Some(&previous) {
-                return Err(input(format!("The shared value for {key:?} changed on disk. Reopen the editor and try again.")));
+                return Err(input(format!(
+                    "Public value for {key:?} changed on disk. Reopen the editor."
+                )));
             }
             if previous == value {
                 return Ok(());
@@ -1169,7 +1169,7 @@ pub(crate) fn edit_shared(
         SharedVariableChange::Remove { previous } => {
             if before.values.get(key) != Some(&previous) {
                 return Err(input(format!(
-                    "The shared value for {key:?} changed on disk. Refresh and try again."
+                    "Public value for {key:?} changed on disk. Refresh and retry."
                 )));
             }
             after.values.remove(key);
@@ -1177,14 +1177,14 @@ pub(crate) fn edit_shared(
         SharedVariableChange::MakePrivate { previous } => {
             if before.values.get(key) != Some(&previous) {
                 return Err(input(format!(
-                    "The shared value for {key:?} changed on disk. Refresh and try again."
+                    "Public value for {key:?} changed on disk. Refresh and retry."
                 )));
             }
             let local = local_path(local_scope(&path));
             let (original, entries) = read_file(&target.root, &local)?;
             if entries.contains_key(key) {
                 return Err(input(format!(
-                    "A private value for {key:?} already exists. Refresh and review it first."
+                    "Private value exists for {key:?}. Refresh to review it."
                 )));
             }
             // Write privately first so a failed shared-file update never loses the value.
@@ -1197,7 +1197,7 @@ pub(crate) fn edit_shared(
         SharedVariableChange::RequiredSecret => {
             if before.values.contains_key(key) {
                 return Err(input(format!(
-                    "The key {key:?} already has a shared value. Choose a different name."
+                    "{key:?} already has a public value. Choose another name."
                 )));
             }
             let mut placeholder = LocalValues::default();
@@ -1229,7 +1229,7 @@ pub(crate) fn edit_shared(
         let mut next = current.local.clone();
         next.remove(key);
         write_override(&target.root,&local_path(local_scope(&path)),current.bytes.as_deref(),&current.local,&next)
-            .map_err(|_| input("The shared value was saved, but the local override could not be removed. Refresh and review it before choosing Use shared value."))?;
+            .map_err(|_| input("Public value saved. Your private override remains. Refresh before restoring the public value."))?;
     }
     Ok(())
 }
@@ -1431,8 +1431,8 @@ fn edit_file(
                             && !change.deletes.iter().any(|removed| removed == key)
                         {
                             return Err(input(format!(
-                            "Local variable {key:?} was removed on disk. Refresh the repository before editing it."
-                        )));
+                                "Private variable {key:?} was removed. Refresh before editing."
+                            )));
                         }
                     }
                     let updated = LocalValue::edited(
@@ -1648,9 +1648,7 @@ pub(super) fn share_source(
             }
             if selected.is_some_and(|scope| scope.shared_keys.contains(&key)) {
                 if credential && !selected.is_some_and(|scope| scope.confirmed_credentials) {
-                    return Err(input(
-                        "Confirm publication of credential values before continuing.",
-                    ));
+                    return Err(input("Confirm that these credentials can be public."));
                 }
                 values.insert(key, value.into());
             }

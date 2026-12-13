@@ -400,9 +400,7 @@ fn connect_inner(
     let collection_id = match existing {
         Some(id) => {
             if create && source.is_some() {
-                return Err(input(
-                    "This repository is already linked. Choose it from the collection list.",
-                ));
+                return Err(input("Already linked. Select it from Collections."));
             }
             if create && !repository_exists(root)? {
                 return Err(input("This repository is already linked. Restore its .conductor directory or relink the collection."));
@@ -426,12 +424,14 @@ fn connect_inner(
             let mut publish_source = None;
             let mut published = None;
             if has_repository && reuse.is_some() {
-                return Err(input("This folder already contains .conductor. Open it separately or choose an empty repository folder."));
+                return Err(input(
+                    "This folder contains .conductor. Open it or choose another folder.",
+                ));
             }
             if has_repository {
                 if let Some((id, previous_source)) = pending {
                     if create && source_id != previous_source.as_deref() {
-                        return Err(input("A different collection was already published here. Open the repository to finish linking it."));
+                        return Err(input("Another collection was already published here. Open it from the sidebar."));
                     }
                     if read_manifest(root, None)?.entity.id() == id {
                         expected = Some(id);
@@ -556,7 +556,7 @@ fn connect_inner(
                         Some(approved),
                     )?;
                     if !values::matches_published_scopes(&files, &projection.files) {
-                        return Err(input("This collection was already published with different variable settings. Open the repository to finish linking it."));
+                        return Err(input("Collection already published with different variables. Open the repository to finish linking."));
                     }
                     published = Some((projection.credentials, projection.scopes));
                 }
@@ -576,9 +576,7 @@ fn connect_inner(
             let watch = Watch::read(root)?;
             watch.check_private(root, &mut issues);
             if !before.shared().eq(watch.shared()) || Watch::read(root)?.stamp() != watch.stamp() {
-                return Err(input(
-                    "The repository changed while opening. Try opening it again.",
-                ));
+                return Err(input("Repository changed. Open it again."));
             }
             let issue = issue_text(&issues);
             let stamp = watch.encode(issue_kinds(issues))?;
@@ -1179,9 +1177,7 @@ fn refresh_locked(
         watch.check_private(root, &mut issues);
         let after = Watch::read(root)?;
         if !watch.contents().eq(after.contents()) {
-            return Err(input(
-                "The repository changed during refresh. Focus the window again to retry.",
-            ));
+            return Err(input("Repository changed. Refresh again."));
         }
         Ok((after, stored, old_groups, files, groups, issues, local))
     })();
@@ -1240,7 +1236,7 @@ fn refresh_locked(
 const INVALID_LOCAL: &str = "A .local.json file is unreadable";
 
 fn repair_local() -> StorageError {
-    input("Repair the affected .local.json file and refresh the repository before sending.")
+    input("Fix the unreadable .local.json file and refresh before sending.")
 }
 
 pub(crate) fn private_needs_refresh_for_send(
@@ -1328,7 +1324,7 @@ impl Watch {
             files.insert(
                 path.clone(),
                 stamp(&path)?
-                    .ok_or_else(|| input("A repository file disappeared during refresh."))?,
+                    .ok_or_else(|| input("A repository file disappeared. Refresh again."))?,
             );
         }
         for path in [values::COLLECTION, values::LOCAL, values::IGNORE] {
@@ -1477,29 +1473,26 @@ fn issue_kinds(issues: Vec<Issue>) -> Vec<IssueKind> {
 fn ensure_same_root(root: &Path) -> Result<(), StorageError> {
     let actual = fs::canonicalize(root).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
-            input("Repository folder is missing. Relink to its new location.")
+            input("Repository folder missing. Locate it again.")
         } else {
             io(error)
         }
     })?;
     if actual != root {
-        return Err(input(
-            "Repository folder now points to a different path. Relink to its new location.",
-        ));
+        return Err(input("Repository folder moved. Locate it again."));
     }
     Ok(())
 }
 
 fn read_manifest(root: &Path, expected_id: Option<&str>) -> Result<File, StorageError> {
     ensure_same_root(root)?;
-    let contents = format::read(root, MANIFEST)?.ok_or_else(|| {
-        input("Repository is missing .conductor/collection.json. Relink to its new location.")
-    })?;
+    let contents = format::read(root, MANIFEST)?
+        .ok_or_else(|| input("Missing .conductor/collection.json. Locate the repository again."))?;
     let manifest =
         format::parse_manifest(&contents).map_err(|error| format::at_path(MANIFEST, error))?;
     if expected_id.is_some_and(|id| id != manifest.id) {
         return Err(input(
-            "Repository collection ID changed. Relink to the original collection.",
+            "Different collection found. Locate the original repository.",
         ));
     }
     Ok(File {
@@ -2083,7 +2076,7 @@ fn plan_projection(
     let mut manifest_baseline = format::read(root, MANIFEST)?;
     if manifest_baseline.as_deref() != baseline(MANIFEST) {
         return Err(input(
-            "collection.json has changed on disk. Refresh the repository before editing.",
+            "collection.json changed on disk. Refresh before editing.",
         ));
     }
     for path in &changed {
@@ -2125,7 +2118,7 @@ fn plan_projection(
         };
         if old.as_deref() != baseline(path) {
             return Err(input(format!(
-                "{path} has changed on disk. Refresh the repository before editing."
+                "{path} changed on disk. Refresh before editing."
             )));
         }
         edits.push(Edit {
@@ -2227,10 +2220,14 @@ fn plan_projection(
                             || group_path(groups, folder).ok().flatten() != Some(path)
                     })
                 }) {
-                    return Err(input(format!("{path}: An edited request has another on-disk owner. Refresh the repository before editing.")));
+                    return Err(input(format!(
+                        "{path}: Request moved to another file. Refresh before editing."
+                    )));
                 }
                 if !groups.contains_key(path) && request_groups.contains_key(folder) {
-                    return Err(input(format!("{path}: A request group was added on disk. Refresh the repository before editing.")));
+                    return Err(input(format!(
+                        "{path}: New request file found. Refresh before editing."
+                    )));
                 }
             }
             if groups
@@ -2245,7 +2242,7 @@ fn plan_projection(
     let mut move_keys = HashMap::new();
     for (id, source, _) in &moves {
         let path = group_path(groups, source)?
-            .ok_or_else(|| input("The source request group was removed. Refresh the repository before moving a request."))?;
+            .ok_or_else(|| input("Source file removed. Refresh before moving requests."))?;
         if !loaded.contains_key(path) {
             loaded.insert(path.to_owned(), read_group(root, path));
         }
@@ -2285,7 +2282,9 @@ fn plan_projection(
                                 .is_ok_and(|id| id.as_deref() == Some(folder))
                         })
                     {
-                        return Err(input(format!("{path}: A request group was added on disk. Refresh the repository before editing.")));
+                        return Err(input(format!(
+                            "{path}: New request file found. Refresh before editing."
+                        )));
                     }
                 }
             }
@@ -2298,7 +2297,7 @@ fn plan_projection(
             .unwrap_or_else(|| read_group(root, &path))?;
         if previous.is_none() && existing_path.is_some() {
             return Err(input(format!(
-                "{path} was removed on disk. Refresh the repository before editing."
+                "{path} was removed. Refresh before editing."
             )));
         }
         if let Some((_, actual)) = &previous {
@@ -2306,7 +2305,7 @@ fn plan_projection(
                 return Err(input(format!("{path}: {error}")));
             }
             if actual.folder_id.as_deref().unwrap_or_default() != folder || (removed && actual.requests.len() != requests.len()) {
-                return Err(input(format!("{path} has changed on disk. Refresh the repository before editing.")));
+                return Err(input(format!("{path} changed on disk. Refresh before editing.")));
             }
             for id in requests.keys() {
                 let expected = before.get(&cache::request_key(id)).and_then(|file| match &file.entity {
@@ -2315,14 +2314,14 @@ fn plan_projection(
                 });
                 let latest = actual.request_bytes(id).map_err(|error| input(format!("{path} [{id}]: {error}")))?;
                 if latest.as_deref() != expected {
-                    return Err(input(format!("{path} [{id}] has changed on disk. Refresh the repository before editing.")));
+                    return Err(input(format!("{path} [{id}] changed on disk. Refresh before editing.")));
                 }
             }
         } else if requests.keys().any(|id| matches!(
             before.get(&cache::request_key(id)).map(|file| &file.entity),
             Some(Entity::Request(item)) if item.parent_id.as_deref().unwrap_or_default() == folder
         )) {
-            return Err(input(format!("{path} was removed on disk. Refresh the repository before editing.")));
+            return Err(input(format!("{path} was removed. Refresh before editing.")));
         }
 
         let next = if removed {
@@ -2429,7 +2428,9 @@ fn group_path<'a>(groups: &'a Groups, folder: &str) -> Result<Option<&'a str>, S
     let mut found = groups.iter().filter(|(_, value)| value.folder_id == folder);
     let first = found.next().map(|(path, _)| path.as_str());
     if found.next().is_some() {
-        return Err(input("A folder has more than one request file. Fix and refresh the repository before editing."));
+        return Err(input(
+            "Resolve duplicate request files in this folder and refresh.",
+        ));
     }
     Ok(first)
 }

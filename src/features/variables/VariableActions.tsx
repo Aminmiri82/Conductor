@@ -54,7 +54,7 @@ export function VariableActions({
   if (onRemove && presentation?.removal !== "none") {
     actions.push({
       title: reset
-        ? "Remove private override and restore public value"
+        ? "Restore public value"
         : presentation
           ? "Remove private value"
           : "Remove variable",

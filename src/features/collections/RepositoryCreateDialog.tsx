@@ -106,7 +106,7 @@ export default function RepositoryCreateDialog({
           <div className="app-scroll min-h-0 space-y-4 overflow-y-auto p-4 wrap-anywhere">
             <div className="space-y-1">
               <DialogTitle className="text-sm">
-                Set up repository collection
+                Create repository collection
               </DialogTitle>
               <DialogDescription className="text-xs leading-5 text-muted-foreground">
                 <code>{root}/.conductor</code>
@@ -127,9 +127,7 @@ export default function RepositoryCreateDialog({
                 position="popper"
                 className="w-(--radix-select-trigger-width)"
               >
-                <SelectItem value="empty">
-                  Start with an empty collection
-                </SelectItem>
+                <SelectItem value="empty">Empty collection</SelectItem>
                 {collections
                   .filter((collection) => !collection.repository)
                   .map((collection) => (
@@ -144,33 +142,24 @@ export default function RepositoryCreateDialog({
               </SelectContent>
             </Select>
             {source !== "empty" && (
-              <>
-                <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
-                  {[true, false].map((existing) => (
-                    <label
-                      key={String(existing)}
-                      className="flex cursor-pointer items-center gap-2"
-                    >
-                      <input
-                        type="radio"
-                        name="linkMode"
-                        className="accent-[var(--app-accent)]"
-                        disabled={busy}
-                        checked={link === existing}
-                        onChange={() => setLink(existing)}
-                      />
-                      {existing ? "Link this collection" : "Link a copy"}
-                    </label>
-                  ))}
-                </div>
-                <p className="text-xs leading-5 text-muted-foreground">
-                  {link
-                    ? "Future edits to this collection will update repository files."
-                    : "Your original collection stays unchanged."}{" "}
-                  Credentials in auth fields and recognized headers become
-                  private variables in ignored <code>*.local.json</code> files.
-                </p>
-              </>
+              <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+                {[true, false].map((existing) => (
+                  <label
+                    key={String(existing)}
+                    className="flex cursor-pointer items-center gap-2"
+                  >
+                    <input
+                      type="radio"
+                      name="linkMode"
+                      className="accent-[var(--app-accent)]"
+                      disabled={busy}
+                      checked={link === existing}
+                      onChange={() => setLink(existing)}
+                    />
+                    {existing ? "Link this collection" : "Link a copy"}
+                  </label>
+                ))}
+              </div>
             )}
             {operation === "preview" && (
               <p
@@ -183,11 +172,10 @@ export default function RepositoryCreateDialog({
             {preview && reviewScopes?.length ? (
               <>
                 <div className="space-y-1 text-xs">
-                  <h3 className="text-sm font-medium">Review visibility</h3>
+                  <h3 className="text-sm font-medium">Visibility</h3>
                   <p className="text-[var(--app-dim)]">
-                    Public values are readable by anyone with repository access.
-                    Private variables share only their names as blank
-                    placeholders. Their values stay in ignored files.
+                    Private environments stay on this device. Elsewhere,
+                    variable names are public even when values are private.
                   </p>
                 </div>
                 <div className="divide-y divide-[var(--app-line)] rounded-md border border-[var(--app-line)] text-xs">
@@ -204,13 +192,12 @@ export default function RepositoryCreateDialog({
                     />
                   ))}
                 </div>
-                <FileSummary scopes={preview} />
               </>
             ) : null}
             {preview && (
               <p className="text-xs leading-5 text-muted-foreground">
-                Requests are public. Check URLs, bodies, scripts and custom
-                headers for secrets. You choose when to commit and push in Git.
+                Requests are public. Check URLs, bodies, scripts and headers for
+                secrets.
               </p>
             )}
             {error && (
@@ -323,11 +310,7 @@ function ScopeReview({
           />
         )}
       </div>
-      {scope.privateEnvironment ? (
-        <p className="text-[var(--app-dim)]">
-          The environment name and all values stay private.
-        </p>
-      ) : (
+      {!scope.privateEnvironment && (
         <>
           {!scope.enabledKeys.length &&
             !scope.disabledKeys.length &&
@@ -373,47 +356,13 @@ function ScopeReview({
                 }
               />
               <span>
-                I confirm that the credential values for{" "}
-                <strong>{credentials.join(", ")}</strong> can be public in{" "}
-                <code>{scope.path}</code>, even if masked.
+                Make <strong>{credentials.join(", ")}</strong> public, even if
+                masked.
               </span>
             </label>
           )}
         </>
       )}
     </section>
-  );
-}
-
-function FileSummary({ scopes }: { scopes: RepositoryPublishScope[] }) {
-  const paths: string[] = [];
-  let publicCount = 0;
-  let privateCount = 0;
-  for (const scope of scopes) {
-    const privateKeys =
-      scope.enabledKeys.length +
-      scope.disabledKeys.length +
-      scope.inlineKeys.length -
-      scope.sharedKeys.length;
-    publicCount += scope.sharedKeys.length;
-    privateCount += privateKeys;
-    if (!scope.privateEnvironment) paths.push(scope.path);
-    if (scope.privateEnvironment || privateKeys)
-      paths.push(scope.path.replace(/\.json$/, ".local.json"));
-  }
-  return (
-    <details className="text-xs">
-      <summary className="cursor-pointer">
-        {paths.length} variable {paths.length === 1 ? "file" : "files"} ·{" "}
-        {publicCount} public values · {privateCount} private values
-      </summary>
-      <ul className="mt-1 text-[var(--app-dim)]">
-        {paths.map((path) => (
-          <li key={path}>
-            <code>{path}</code>
-          </li>
-        ))}
-      </ul>
-    </details>
   );
 }

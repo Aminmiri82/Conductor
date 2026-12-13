@@ -101,13 +101,6 @@ function EmptyWorkspace() {
         <h2 className="text-sm font-semibold">
           {hasCollection ? "No request selected" : "Open a collection"}
         </h2>
-        <p className="mt-1 text-sm leading-5 text-muted-foreground">
-          {!hasCollection
-            ? "Use the sidebar to create a collection, import from Postman, or open a repository."
-            : hasItems
-              ? "Choose a request in the sidebar or search this collection."
-              : "Create a request to get started."}
-        </p>
         {hasCollection && (
           <Button
             variant="outline"
@@ -208,6 +201,7 @@ function UrlBarSection({
         sending={sending}
         saving={saving}
         saveBlocked={Boolean(tab?.conflict)}
+        linked={Boolean(repositoryRequest)}
         executionBlocked={unavailable || tab?.conflict?.revision === null}
         dirty={tab?.dirty ?? false}
         unresolvedKeys={unresolved}
@@ -219,14 +213,8 @@ function UrlBarSection({
       />
       {unavailable ? (
         <p role="alert" className="mt-2 text-xs text-amber-300">
-          Your environment is unavailable. Choose another or select No
-          environment to continue.
+          Choose another environment or select No environment.
         </p>
-      ) : repositoryRequest && !tab?.conflict && !unresolved.length ? (
-        <div className="mt-2 text-xs text-[var(--app-dim)]">
-          Request changes are public in this repository. Use variables for
-          private values.
-        </div>
       ) : null}
       {unresolved.length ? (
         <div className="mt-2 flex items-start gap-2 rounded-md border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">

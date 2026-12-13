@@ -354,7 +354,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (
       tab?.dirty &&
       getDraft(requestId)?.repositoryRevision &&
-      !(await confirm("Discard the unsaved request draft?", {
+      !(await confirm("Discard this draft?", {
         kind: "warning",
       }))
     )
@@ -748,7 +748,7 @@ async function ensureCurrentContext(request: RequestDetail) {
   }
   if (environmentUnavailable(request.collectionId)) {
     throw new Error(
-      "The selected environment is unavailable. Choose an environment or explicitly select No environment.",
+      "Environment unavailable. Choose another or select No environment.",
     );
   }
 }

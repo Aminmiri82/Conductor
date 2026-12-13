@@ -234,7 +234,7 @@ const VariableEditor = memo(function VariableEditor({
       if (current !== generation) return;
       if (!saved) {
         retryAfterSave.current = true;
-        setLoadError("Save or correct pending variable edits first.");
+        setLoadError("Save pending edits first.");
         return;
       }
       retryAfterSave.current = false;
@@ -347,9 +347,6 @@ const VariableEditor = memo(function VariableEditor({
             title={activeEnvironment?.name}
           >
             {activeEnvironment?.name ?? "No environment"}
-          </span>
-          <span className="shrink-0">
-            · {linked ? "Edits save privately" : "Autosave on"}
           </span>
         </div>
         <SaveState status={status} onRetry={() => void autosaver.flush()} />
@@ -511,7 +508,7 @@ const VariableEditor = memo(function VariableEditor({
               })
             ) : (
               <div className="col-span-full px-3 py-8 text-center text-xs text-[var(--app-dim)]">
-                No {"{{variables}}"} found in this request.
+                No variables in this request
               </div>
             )}
           </TableFrame>

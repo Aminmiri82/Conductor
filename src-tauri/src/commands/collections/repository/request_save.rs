@@ -59,7 +59,7 @@ pub(crate) fn save_linked_request(
     }
 
     let saved = watch
-        .ok_or_else(|| input("The repository could not be refreshed. Repair it before editing."))
+        .ok_or_else(|| input("Refresh failed. Fix repository issues before editing."))
         .and_then(|watch| {
             save_current(
                 connection,
@@ -107,9 +107,7 @@ fn save_current(
     let placement: cache::Placement<'_> = serde_json::from_slice(&previous.contents)?;
     let folder_id = placement.parent_id.unwrap_or_default();
     let (path, byte_count) = cache::request_group(connection, collection_id, folder_id)?
-        .ok_or_else(|| {
-            input("The request group was removed. Refresh the repository before editing.")
-        })?;
+        .ok_or_else(|| input("Request file removed. Refresh before editing."))?;
     let (bytes, group) = read_group(root, &path)?.ok_or_else(|| {
         input(format!(
             "{path} was removed on disk. Refresh the repository before editing."

@@ -11,8 +11,8 @@ export async function mayDiscardDrafts(
   const ask = (state: DraftWorkspace) =>
     confirm(
       copySource && copySource === state.activeCollectionId
-        ? "Copy the saved collection and discard its unsaved request drafts?"
-        : "Discard the unsaved request drafts in the current collection?",
+        ? "Copy the saved collection and discard unsaved drafts?"
+        : "Discard unsaved drafts in this collection?",
       { kind: "warning" },
     );
 

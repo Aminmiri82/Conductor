@@ -67,6 +67,7 @@ export function CollectionSidebar() {
     (collection) => collection.id === activeCollectionId,
   );
   const repository = activeCollection?.repository;
+  const [issueSummary, ...issueDetails] = repository?.issue?.split("\n") ?? [];
   const openRepository = useWorkspaceStore((state) => state.openRepository);
   const relinkRepository = useWorkspaceStore((state) => state.relinkRepository);
   const refreshing = useWorkspaceStore((state) => state.refreshingRepositories);
@@ -370,7 +371,9 @@ export function CollectionSidebar() {
                     <DropdownMenuItem
                       onSelect={() => openSettings({ tab: "collections" })}
                     >
-                      {repository ? "Manage storage…" : "Link to repository…"}
+                      {repository
+                        ? "Manage repository…"
+                        : "Link to repository…"}
                     </DropdownMenuItem>
                   )}
                   {repository && activeCollectionId ? (
@@ -432,7 +435,7 @@ export function CollectionSidebar() {
                   {refreshing
                     ? "Refreshing…"
                     : repository.usingCache
-                      ? "Using last loaded version"
+                      ? "Showing last loaded copy"
                       : repository.issue
                         ? "Needs attention"
                         : "Up to date"}
@@ -451,16 +454,15 @@ export function CollectionSidebar() {
               </Button>
             </div>
             {repository.issue ? (
-              <details className="text-xs text-amber-200">
-                <summary
-                  className="cursor-pointer list-inside truncate"
-                  title={repository.issue}
-                >
-                  {repository.issue.split("\n", 1)[0]}
+              <details className="group/issue text-xs text-amber-200">
+                <summary className="cursor-pointer list-inside truncate group-open/issue:wrap-anywhere group-open/issue:whitespace-normal">
+                  {issueSummary}
                 </summary>
-                <p className="app-scroll max-h-28 overflow-auto py-1 wrap-break-word whitespace-pre-line">
-                  {repository.issue}
-                </p>
+                {issueDetails.length > 0 && (
+                  <p className="app-scroll max-h-28 overflow-auto py-1 wrap-anywhere whitespace-pre-line">
+                    {issueDetails.join("\n")}
+                  </p>
+                )}
                 {repository.usingCache && activeCollectionId ? (
                   <Button
                     variant="ghost"
@@ -476,7 +478,7 @@ export function CollectionSidebar() {
                     disabled={refreshing}
                     onClick={() => void refreshRepositories()}
                   >
-                    Retry after fixing files
+                    Retry
                   </Button>
                 )}
               </details>
@@ -547,7 +549,6 @@ export function CollectionSidebar() {
           </div>
         ) : activeCollectionId ? (
           <div className="space-y-3 px-2 py-6 text-center text-xs text-muted-foreground">
-            <p>This collection is empty.</p>
             <Button
               variant="outline"
               size="sm"

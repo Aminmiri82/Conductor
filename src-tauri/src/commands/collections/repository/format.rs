@@ -1079,7 +1079,7 @@ pub(super) fn replace(
     }
     Err(if local {
         invalid(format!(
-            "Cannot atomically save private values from outside the working tree.{}",
+            "Cannot safely save private values on this drive.{}",
             last_error.map_or_else(String::new, |error| format!(" {error}"))
         ))
     } else {

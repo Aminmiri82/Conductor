@@ -42,6 +42,7 @@ export function RequestUrlBar({
   request,
   sending,
   saving,
+  linked,
   saveBlocked,
   executionBlocked,
   dirty,
@@ -55,6 +56,7 @@ export function RequestUrlBar({
   request: Pick<RequestDetail, "name" | "method" | "url">;
   sending: boolean;
   saving: boolean;
+  linked: boolean;
   saveBlocked: boolean;
   executionBlocked: boolean;
   dirty: boolean;
@@ -110,9 +112,17 @@ export function RequestUrlBar({
         className={`ml-2 ${
           dirty ? "bg-accent text-primary" : "text-muted-foreground"
         }`}
-        aria-label="Save request"
+        aria-label={linked ? "Save request to repository" : "Save request"}
         onClick={onSave}
-        title={saving ? "Saving request" : dirty ? "Unsaved changes" : "Saved"}
+        title={
+          saving
+            ? "Saving request"
+            : dirty
+              ? linked
+                ? "Save to repository · Use variables for secrets"
+                : "Unsaved changes"
+              : "Saved"
+        }
         disabled={saving || saveBlocked}
       >
         <Save className={`size-4 ${saving ? "opacity-60" : ""}`} />
@@ -157,8 +167,8 @@ function SendMenu({
       <DropdownMenuTrigger asChild>
         <Button
           className="w-7 rounded-l-none border-l-primary-foreground/25 px-0 hover:bg-primary/90 aria-expanded:bg-primary/90"
-          title={copied ? "Copied" : "More ways to use this request"}
-          aria-label={copied ? "Copied" : "More ways to use this request"}
+          title={copied ? "Copied" : "Copy as cURL"}
+          aria-label={copied ? "Copied" : "Copy as cURL"}
         >
           {copied ? (
             <Check className="size-3.5" />
@@ -168,14 +178,8 @@ function SendMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-72">
-        <DropdownMenuItem
-          className="flex-col items-start gap-0"
-          onSelect={() => copy(false)}
-        >
+        <DropdownMenuItem onSelect={() => copy(false)}>
           Copy as cURL
-          <span className="text-xs text-[var(--app-dim)]">
-            Variables stay as {"<name>"} placeholders
-          </span>
         </DropdownMenuItem>
         <DropdownMenuItem
           className="flex-col items-start gap-0"
@@ -184,7 +188,7 @@ function SendMenu({
         >
           Copy as cURL with values
           <span className="text-xs text-[var(--app-dim)]">
-            Variables filled in, secrets included
+            Includes secrets
           </span>
         </DropdownMenuItem>
       </DropdownMenuContent>

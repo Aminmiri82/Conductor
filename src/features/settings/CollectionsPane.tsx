@@ -317,10 +317,7 @@ export function CollectionsPane() {
       ) : (
         <div className="flex flex-col items-center border-t px-4 py-12 text-center">
           <Library className="size-5 text-[var(--app-dim)]" />
-          <div className="mt-3 text-sm font-medium">No collections yet</div>
-          <div className="mt-1 text-xs text-[var(--app-dim)]">
-            Create a collection or import one from Postman.
-          </div>
+          <div className="mt-3 text-sm font-medium">No collections</div>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <Button
               title="New collection (⌘N)"
@@ -418,7 +415,7 @@ function CollectionDetail({
         if (!root) return;
         if (await api.inspectRepository(root))
           throw new Error(
-            "This folder already contains a collection. Open it from the sidebar or choose another folder.",
+            "A collection already exists here. Open it from the sidebar or choose another folder.",
           );
         setSetup({
           root,
@@ -534,10 +531,10 @@ function CollectionDetail({
                       environmentCount === undefined
                         ? "Loading…"
                         : environmentCount
-                          ? `${plural(environmentCount, "environment file")} · ${repository ? "Public values only" : "Includes private values"}`
+                          ? `${plural(environmentCount, "environment")} · ${repository ? "Public values only" : "Includes private values"}`
                           : repository
                             ? "No public environments"
-                            : "No environments to export"
+                            : "No environments"
                     }
                   />
                 </DropdownMenuItem>
@@ -558,20 +555,20 @@ function CollectionDetail({
             aria-expanded={confirmingDelete}
           >
             <Trash2 className="size-4" />
-            {repository ? "Remove from this device" : "Delete"}
+            {repository ? "Remove…" : "Delete"}
           </Button>
         )}
       </div>
 
       <section aria-label="Storage" className="border-t py-4 text-xs">
-        <h3 className="text-sm font-medium">
-          {repository ? "Storage · Repository" : "Storage"}
-        </h3>
-        <p className="mt-1 select-text wrap-anywhere text-[var(--app-dim)]">
-          {repository
-            ? repository.root + "/.conductor"
-            : "Requests and variables are stored in Conductor."}
-        </p>
+        {repository && (
+          <>
+            <h3 className="text-sm font-medium">Repository</h3>
+            <p className="mt-1 select-text wrap-anywhere text-[var(--app-dim)]">
+              {repository.root}
+            </p>
+          </>
+        )}
         {repository?.issue && (
           <p
             role="status"
@@ -632,7 +629,7 @@ function CollectionDetail({
               } else void changeLink();
             }}
           >
-            {repository ? "Unlink from repository…" : "Link to repository…"}
+            {repository ? "Unlink…" : "Link to repository…"}
           </Button>
         </div>
       </section>
@@ -682,7 +679,7 @@ function CollectionDetail({
           </div>
           <div className="mt-0.5 text-[var(--app-dim)]">
             {repository ? (
-              "The repository files, including private variable files, stay in the repository folder. Unsaved request drafts are discarded."
+              "Files stay in place. Unsaved drafts will be lost."
             ) : (
               <>
                 {stats
@@ -706,7 +703,7 @@ function CollectionDetail({
               autoFocus
               onClick={onDelete}
             >
-              {repository ? "Remove from this device" : "Delete collection"}
+              {repository ? "Remove" : "Delete collection"}
             </Button>
           </div>
         </div>
@@ -968,9 +965,8 @@ function UnlinkDialog({
         <DialogHeader>
           <DialogTitle>Unlink “{name}”?</DialogTitle>
           <DialogDescription>
-            Conductor will keep the last loaded requests and values on this
-            device. Refresh first to include recent file edits. Local exports
-            can include private values.
+            Keep the last loaded copy on this device. Exports may include
+            private values.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2 rounded-md border p-3 text-xs">
@@ -989,15 +985,10 @@ function UnlinkDialog({
           </code>
           {remove ? (
             <p className="text-destructive">
-              Permanently deletes everything in this folder, including ignored
-              files and private values. Committing the deletion removes shared
-              files for teammates.
+              Permanently deletes all files here, including private values.
+              Teammates lose shared files when they pull this deletion.
             </p>
-          ) : (
-            <p className="text-muted-foreground">
-              All repository files will stay in place.
-            </p>
-          )}
+          ) : null}
         </div>
         {error && (
           <p role="alert" className="text-xs text-destructive">

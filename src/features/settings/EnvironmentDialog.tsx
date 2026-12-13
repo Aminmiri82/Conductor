@@ -108,6 +108,7 @@ export function EnvironmentDialog({
       }}
     >
       <DialogContent
+        {...(!sharing && { "aria-describedby": undefined })}
         className="max-h-[calc(100dvh-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-md"
         onOpenAutoFocus={(event) => {
           if (!nameInput.current) return;
@@ -133,13 +134,12 @@ export function EnvironmentDialog({
                 ? "Duplicate environment"
                 : "New environment"}
           </DialogTitle>
-          <DialogDescription>
-            {sharing
-              ? "The environment and all variable names will be visible in Git. Unchecked values stay private and appear as blank placeholders."
-              : copying
-                ? "Choose a name for the copy. The original stays unchanged."
-                : "Choose where this environment belongs."}
-          </DialogDescription>
+          {sharing && (
+            <DialogDescription>
+              All variable names will be public. Checked values become public
+              and enabled, even if masked.
+            </DialogDescription>
+          )}
         </DialogHeader>
         {!sharing && !(copying && mode.source.privateFile) ? (
           <div className="flex">
@@ -194,10 +194,6 @@ export function EnvironmentDialog({
                   </span>
                 </label>
               ))}
-              <p className="mt-2 text-[var(--app-dim)]">
-                Checked values become enabled, readable defaults in Git,
-                including masked values.
-              </p>
             </div>
           ) : (
             <>
@@ -208,13 +204,13 @@ export function EnvironmentDialog({
                 value={name}
                 onChange={(event) => setName(event.target.value)}
               />
-              <p className="text-xs text-[var(--app-dim)]">
-                {local
-                  ? "The name and all values stay in a Git-ignored .local.json file."
-                  : copying
-                    ? "Public defaults and private placeholders go in Git. Your overrides stay private."
-                    : "The name goes in Git. Values stay private until you publish them."}
-              </p>
+              {!local && (
+                <p className="text-xs text-[var(--app-dim)]">
+                  {copying
+                    ? "Copies public values. Your overrides stay private."
+                    : "Only the name is public."}
+                </p>
+              )}
             </>
           )}
           {!reviewed && (
@@ -222,8 +218,7 @@ export function EnvironmentDialog({
               role="alert"
               className="grid justify-items-start gap-2 text-xs text-destructive"
             >
-              A checked value changed. Review the current values before
-              publishing.
+              A selected value changed. Review your selection.
               <Button
                 type="button"
                 size="sm"
@@ -254,7 +249,11 @@ export function EnvironmentDialog({
             >
               {sharing
                 ? "Make public"
-                : `Create ${visibility} ${copying ? "copy" : "environment"}`}
+                : copying
+                  ? mode.source.privateFile
+                    ? "Create private copy"
+                    : "Create copy"
+                  : "Create"}
             </Button>
           </div>
         </form>
