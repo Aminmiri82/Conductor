@@ -131,6 +131,40 @@ it("clears a removed draft preview and closes the draft when the user reloads", 
   expect(useWorkspaceStore.getState().tabs).toEqual([]);
 });
 
+it.each([
+  { changes: "none", refresh: null },
+  {
+    changes: "unrelated",
+    refresh: { ...refresh([]), changedCollectionIds: [] },
+  },
+  { changes: "active tree", refresh: refresh([]) },
+])(
+  "resolves one preview per linked save with $changes changes",
+  async (result) => {
+    let previews = 0;
+    mockIPC((command) => {
+      if (command === "save_request")
+        return {
+          status: "saved",
+          revision: "written",
+          refresh: result.refresh,
+        };
+      if (command === "get_collection_tree") return [];
+      if (command === "resolve_request") {
+        previews++;
+        return resolved;
+      }
+      throw new Error(command);
+    });
+
+    await useWorkspaceStore.getState().saveActiveRequest();
+
+    expect(useWorkspaceStore.getState().error).toBeUndefined();
+    expect(useDraftStore.getState().previews.get(request.id)).toEqual(resolved);
+    expect(previews).toBe(1);
+  },
+);
+
 it("keeps edits made while an overwrite saves and gives them its new revision", async () => {
   mockIPC((command, args) => {
     if (command === "save_request") {

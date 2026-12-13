@@ -274,6 +274,7 @@ export function comparisonWarnings(before: Result, after: Result) {
 function formatterFor(name: string): (value: number) => string {
   if (name.includes("/memory/") || name.includes("rust-heap"))
     return (bytes) => `${mb(bytes)} MB`;
+  if (name.endsWith("/json-bytes")) return (bytes) => `${bytes} B`;
   if (name.endsWith("wakeups-per-second")) return (rate) => rate.toFixed(1);
   return ms;
 }

@@ -6,16 +6,22 @@
 // scripts/perf/harness.ts imports them in Node to list them and write their
 // fixtures. Everything that touches the app comes through `ctx`
 // (./runtime.ts).
-import type { useWorkspaceStore } from "@/features/workspace/workspaceStore";
+import type { api } from "@/lib/tauri";
+import type {
+  refreshAfterAction,
+  useWorkspaceStore,
+} from "@/features/workspace/workspaceStore";
 import type { useWorkspaceUiStore } from "@/features/workspace/workspaceUiStore";
 import type { FixtureInfo, FixtureName } from "./fixtures.ts";
 
-/** Milliseconds a step measured itself, recorded as `<step>/<name>`. */
+/** Custom measurements (milliseconds unless the key specifies units), recorded as `<step>/<name>`. */
 export type StepMetrics = Record<string, number>;
 
 export type ScenarioContext<Fixtures extends FixtureName> = {
   fixture: <Name extends Fixtures>(name: Name) => FixtureInfo<Name>;
   /** The stores, as a click would reach them. */
+  api: typeof api;
+  refreshAfterAction: typeof refreshAfterAction;
   workspace: typeof useWorkspaceStore.getState;
   workspaceUi: typeof useWorkspaceUiStore.getState;
   /**

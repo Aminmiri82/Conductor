@@ -3,7 +3,11 @@
 // `perf_harness` module, which records each checkpoint.
 import { emit, once } from "@tauri-apps/api/event";
 import { requestIdsForNode } from "@/features/collections/tree";
-import { useWorkspaceStore } from "@/features/workspace/workspaceStore";
+import { api } from "@/lib/tauri";
+import {
+  refreshAfterAction,
+  useWorkspaceStore,
+} from "@/features/workspace/workspaceStore";
 import { useWorkspaceUiStore } from "@/features/workspace/workspaceUiStore";
 import type { CollectionNode } from "@/features/types";
 import type { FixtureName } from "./fixtures.ts";
@@ -180,6 +184,8 @@ function context(config: Config): ScenarioContext<FixtureName> {
       config.fixtures[name] as ReturnType<
         ScenarioContext<FixtureName>["fixture"]
       >,
+    api,
+    refreshAfterAction,
     workspace: useWorkspaceStore.getState,
     workspaceUi: useWorkspaceUiStore.getState,
 

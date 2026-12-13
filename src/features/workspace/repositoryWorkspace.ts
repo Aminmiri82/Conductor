@@ -16,7 +16,7 @@ type ConflictAction = "reload" | "keep" | "save-as-new";
 
 let pendingTree: string | undefined;
 
-// Send can skip its follow-up preview when this refresh already requested one.
+// Send and save can skip their follow-up preview when this refresh requested one.
 export async function applyRepositoryRefresh({
   collections,
   changedRequests,
