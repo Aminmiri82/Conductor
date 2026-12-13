@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.16](https://github.com/Aminmiri82/Conductor/compare/app-v0.1.15...app-v0.1.16) (2026-12-13)
+
+
+### Features
+
+* **collections:** share collections through Git ([#42](https://github.com/Aminmiri82/Conductor/issues/42)) ([77d9774](https://github.com/Aminmiri82/Conductor/commit/77d97746e9785cb59134850bbed60ed6f220e047))
+* **requests:** copy a request as cURL ([#41](https://github.com/Aminmiri82/Conductor/issues/41)) ([e33d4d6](https://github.com/Aminmiri82/Conductor/commit/e33d4d613c6b9e180f8239f3112a36f72a81628c))
+
+
+### Maintenance
+
+* **dev:** adopt Vite Plus for frontend tooling ([#40](https://github.com/Aminmiri82/Conductor/issues/40)) ([53fbbfc](https://github.com/Aminmiri82/Conductor/commit/53fbbfc72ffdf43efcb07c2058733284ebc863f8))
+* **ui:** simplify repository collection and variable workflows ([#45](https://github.com/Aminmiri82/Conductor/issues/45)) ([86c6228](https://github.com/Aminmiri82/Conductor/commit/86c62280fa85cd20dbc80a92a1d6b94d9796010f))
+
 ## [0.1.15](https://github.com/Aminmiri82/Conductor/compare/app-v0.1.14...app-v0.1.15) (2026-11-02)
 
 
