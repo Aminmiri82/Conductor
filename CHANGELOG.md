@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.17](https://github.com/Aminmiri82/Conductor/compare/app-v0.1.16...app-v0.1.17) (2026-12-13)
+
+
+### Features
+
+* **collections:** edit linked collections with agents ([#46](https://github.com/Aminmiri82/Conductor/issues/46)) ([529ce55](https://github.com/Aminmiri82/Conductor/commit/529ce555aa185eedb3b21bcde1302ee78945f69e))
+
 ## [0.1.16](https://github.com/Aminmiri82/Conductor/compare/app-v0.1.15...app-v0.1.16) (2026-12-13)
 
 
