@@ -400,8 +400,35 @@ function CollectionDetail({
     preview: RepositoryPublishScope[];
   }>();
   const [working, setWorking] = useState(false);
+  const [incoming, setIncoming] = useState<{
+    root: string;
+    manifest: string;
+    name: string;
+  }>();
   const [unlinkRoot, setUnlinkRoot] = useState<string>();
   const [linkMessage, setLinkMessage] = useState<string>();
+  async function adopt() {
+    if (!incoming) return;
+    setWorking(true);
+    setLinkMessage(undefined);
+    try {
+      const id = await useWorkspaceStore
+        .getState()
+        .openRepository(incoming.root, {
+          kind: "adopt",
+          source: collection.id,
+          manifest: incoming.manifest,
+        });
+      if (id) {
+        setIncoming(undefined);
+        onLinked(id);
+      }
+    } catch (error) {
+      setLinkMessage(String(error));
+    } finally {
+      setWorking(false);
+    }
+  }
   async function changeLink(deleteFromRoot: string | null = null) {
     setLinkMessage(undefined);
     setWorking(true);
@@ -413,10 +440,12 @@ function CollectionDetail({
           title: "Link collection to repository",
         });
         if (!root) return;
-        if (await api.inspectRepository(root))
-          throw new Error(
-            "A collection already exists here. Open it from the sidebar or choose another folder.",
-          );
+        const existing = await api.inspectRepository(root);
+        if (existing) {
+          const [manifest, name] = existing;
+          setIncoming({ root, manifest, name });
+          return;
+        }
         setSetup({
           root,
           preview: await api.previewRepositoryPublish(collection.id),
@@ -645,11 +674,61 @@ function CollectionDetail({
           }}
           onUnlink={(remove) => void changeLink(remove ? unlinkRoot : null)}
         />
-      ) : linkMessage ? (
+      ) : linkMessage && !incoming ? (
         <p role="alert" className="mb-3 text-xs text-destructive wrap-anywhere">
           {linkMessage}
         </p>
       ) : null}
+      {incoming && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !working) {
+              setIncoming(undefined);
+              setLinkMessage(undefined);
+            }
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>
+                Use “{incoming.name}” from the repository?
+              </DialogTitle>
+              <DialogDescription>
+                This replaces “{collection.name}” on this device. Any requests,
+                environments or variables that differ will be lost.
+              </DialogDescription>
+            </DialogHeader>
+            {linkMessage && (
+              <p
+                role="alert"
+                className="text-xs text-destructive wrap-anywhere"
+              >
+                {linkMessage}
+              </p>
+            )}
+            <DialogFooter>
+              <Button
+                variant="ghost"
+                disabled={working}
+                onClick={() => {
+                  setIncoming(undefined);
+                  setLinkMessage(undefined);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={working}
+                onClick={() => void adopt()}
+              >
+                Use repository
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
       {setup && (
         <RepositoryCreateDialog
           root={setup.root}

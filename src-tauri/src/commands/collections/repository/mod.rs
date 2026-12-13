@@ -271,9 +271,15 @@ fn root_string(root: &Path) -> Result<&str, StorageError> {
 
 #[tauri::command(async)]
 #[specta::specta]
-pub fn inspect_repository(root: String) -> Result<bool, CommandError> {
+pub fn inspect_repository(root: String) -> Result<Option<(String, String)>, CommandError> {
     let root = canonical_root(&root)?;
-    Ok(repository_exists(&root)?)
+    if !repository_exists(&root)? {
+        return Ok(None);
+    }
+    let Entity::Manifest(metadata) = read_manifest(&root, None)?.entity else {
+        unreachable!()
+    };
+    Ok(Some((metadata.id, metadata.name)))
 }
 
 fn repository_exists(root: &Path) -> Result<bool, StorageError> {
@@ -359,12 +365,16 @@ pub fn open_repository(
     Ok(state.database.with_connection(|connection| match &action {
         RepositoryOpen::Open => connect(connection, &root, false, None),
         RepositoryOpen::Create => connect(connection, &root, true, None),
+        RepositoryOpen::Adopt { source, manifest } => {
+            connect_inner(connection, &root, false, None, Some(source), Some(manifest))
+        }
         RepositoryOpen::Link { source, preview } => connect_inner(
             connection,
             &root,
             true,
             Some((source, preview)),
             Some(source),
+            None,
         ),
         RepositoryOpen::Copy { source, preview } => {
             connect(connection, &root, true, Some((source, preview)))
@@ -378,7 +388,7 @@ pub(crate) fn connect(
     create: bool,
     source: Option<(&str, &[RepositoryPublishScope])>,
 ) -> Result<ImportedCollection, StorageError> {
-    connect_inner(connection, root, create, source, None)
+    connect_inner(connection, root, create, source, None, None)
 }
 
 fn connect_inner(
@@ -387,6 +397,7 @@ fn connect_inner(
     create: bool,
     source: Option<(&str, &[RepositoryPublishScope])>,
     reuse: Option<&str>,
+    reviewed_manifest: Option<&str>,
 ) -> Result<ImportedCollection, StorageError> {
     let root_text = root_string(root)?;
     let existing: Option<String> = connection
@@ -399,7 +410,7 @@ fn connect_inner(
     let mut environment_id_map = BTreeMap::new();
     let collection_id = match existing {
         Some(id) => {
-            if create && source.is_some() {
+            if reuse.is_some() || (create && source.is_some()) {
                 return Err(input("Already linked. Select it from Collections."));
             }
             if create && !repository_exists(root)? {
@@ -420,15 +431,32 @@ fn connect_inner(
             clean_staging(root)?;
             let source_id = source.map(|(id, _)| id);
             let has_repository = repository_exists(root)?;
-            let mut expected = None;
+            let mut expected = reviewed_manifest.map(str::to_owned);
             let mut publish_source = None;
             let mut published = None;
-            if has_repository && reuse.is_some() {
+            if has_repository && reuse.is_some() && create {
                 return Err(input(
                     "This folder contains .conductor. Open it or choose another folder.",
                 ));
             }
-            if has_repository {
+            if let Some(id) = reuse {
+                if linked(connection, id)?
+                    || !connection.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM collections WHERE id=?)",
+                        [id],
+                        |row| row.get::<_, bool>(0),
+                    )?
+                {
+                    return Err(input("Choose a local collection to link."));
+                }
+            }
+            if reviewed_manifest.is_some() {
+                if pending.is_some() {
+                    return Err(input(
+                        "Open this repository from the sidebar to finish linking.",
+                    ));
+                }
+            } else if has_repository {
                 if let Some((id, previous_source)) = pending {
                     if create && source_id != previous_source.as_deref() {
                         return Err(input("Another collection was already published here. Open it from the sidebar."));
@@ -465,6 +493,7 @@ fn connect_inner(
                         folders: vec![],
                         values: Default::default(),
                         secrets: Default::default(),
+                        order: vec![],
                     });
                     let mut files = Files::new();
                     cache::put(&mut files, MANIFEST.into(), manifest)?;
@@ -480,8 +509,11 @@ fn connect_inner(
                 let Entity::Manifest(metadata) = &files[MANIFEST].entity else {
                     unreachable!()
                 };
-                let shared =
-                    format::encode(&format::shared_map(&metadata.values, &metadata.secrets))?;
+                let shared = format::encode(&format::shared_map(
+                    &metadata.values,
+                    &metadata.secrets,
+                    &metadata.order,
+                ))?;
                 format::replace(&staging.path, values::COLLECTION, None, Some(&shared))?;
                 format::sync_directories(&staging.path, [values::COLLECTION])?;
                 let (_, _, edits) = plan_projection(
@@ -828,7 +860,7 @@ fn detach(db: &mut Connection, id: &str) -> Result<ImportedCollection, StorageEr
         "INSERT INTO variables
          (scope, collection_id, environment_id, key, current_value, enabled, sensitive, required_secret, created_at, updated_at)
          SELECT ?1, ?2, ?3, key, coalesce(value, ''), enabled, sensitive, required_secret OR local_required, ?4, ?4
-         FROM repository_variables WHERE collection_id = ?5 AND scope_id = ?6",
+         FROM repository_variables WHERE collection_id = ?5 AND scope_id = ?6 ORDER BY position",
     )?;
     copy.execute(params!["collection", id, None::<String>, now, id, id])?;
     for old in environments {
@@ -1517,6 +1549,7 @@ fn scan(
             .map_err(|error| format::at_path(values::COLLECTION, error))?;
         data.values = vars.values;
         data.secrets = vars.secrets;
+        data.order = vars.order;
     }
     let parents: HashSet<_> = data
         .folders
@@ -1546,6 +1579,7 @@ fn scan(
             name: values::environment_stem(path).into(),
             values: vars.values,
             secrets: vars.secrets,
+            order: vars.order,
         });
         Ok(File { contents, entity })
     };

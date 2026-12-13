@@ -66,7 +66,9 @@ pub(super) fn json_members<T>(
 
 const DUPLICATE_KEY: &str = "duplicate JSON key ";
 
-pub(super) fn unique_keys<'de, D, T>(deserializer: D) -> Result<BTreeMap<String, T>, D::Error>
+pub(super) fn unique_keys<'de, D, T>(
+    deserializer: D,
+) -> Result<indexmap::IndexMap<String, T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
@@ -74,20 +76,20 @@ where
     struct Unique<T>(std::marker::PhantomData<T>);
 
     impl<'de, T: Deserialize<'de>> Visitor<'de> for Unique<T> {
-        type Value = BTreeMap<String, T>;
+        type Value = indexmap::IndexMap<String, T>;
 
         fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
             formatter.write_str("a JSON object with unique keys")
         }
 
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            let mut entries = BTreeMap::new();
+            let mut entries = indexmap::IndexMap::new();
             while let Some(key) = map.next_key::<String>()? {
                 match entries.entry(key) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
+                    indexmap::map::Entry::Vacant(entry) => {
                         entry.insert(map.next_value()?);
                     }
-                    std::collections::btree_map::Entry::Occupied(entry) => {
+                    indexmap::map::Entry::Occupied(entry) => {
                         return Err(duplicate_key(entry.key()));
                     }
                 }
@@ -192,6 +194,8 @@ pub(super) struct Manifest {
     pub(super) values: BTreeMap<String, String>,
     #[serde(skip)]
     pub(super) secrets: BTreeSet<String>,
+    #[serde(skip)]
+    pub(super) order: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -274,26 +278,34 @@ pub(super) struct Environment {
     pub(super) name: String,
     pub(super) values: BTreeMap<String, String>,
     pub(super) secrets: BTreeSet<String>,
+    pub(super) order: Vec<String>,
 }
 
 pub(super) fn shared_map<'a>(
     values: &'a BTreeMap<String, String>,
     secrets: &'a BTreeSet<String>,
-) -> BTreeMap<&'a str, Option<&'a str>> {
-    values
-        .iter()
-        .map(|(key, value)| (key.as_str(), Some(value.as_str())))
-        .chain(secrets.iter().map(|key| (key.as_str(), None)))
-        .collect()
+    order: &'a [String],
+) -> indexmap::IndexMap<&'a str, Option<&'a str>> {
+    let mut result = indexmap::IndexMap::with_capacity(values.len() + secrets.len());
+    for key in order.iter().chain(values.keys()).chain(secrets) {
+        let value = values.get(key);
+        if value.is_some() || secrets.contains(key) {
+            result.insert(key.as_str(), value.map(String::as_str));
+        }
+    }
+    result
 }
 
 #[derive(Deserialize)]
-struct Variables(#[serde(deserialize_with = "unique_keys")] BTreeMap<String, Option<String>>);
+struct Variables(
+    #[serde(deserialize_with = "unique_keys")] indexmap::IndexMap<String, Option<String>>,
+);
 
 pub(super) fn parse_variables(bytes: &[u8]) -> Result<super::values::Shared, StorageError> {
     let Variables(map) = decode_json(bytes)?;
     let mut values = BTreeMap::new();
     let mut secrets = BTreeSet::new();
+    let order = map.keys().cloned().collect();
     for (key, value) in map {
         if let Some(value) = value {
             values.insert(key, value);
@@ -302,7 +314,11 @@ pub(super) fn parse_variables(bytes: &[u8]) -> Result<super::values::Shared, Sto
         }
     }
     validate_shared(&values, &secrets)?;
-    Ok(super::values::Shared { values, secrets })
+    Ok(super::values::Shared {
+        values,
+        secrets,
+        order,
+    })
 }
 
 // Repository input is strict while the IPC and previously stored editor data
@@ -1337,16 +1353,16 @@ mod tests {
     }
 
     #[test]
-    fn environment_values_and_secret_keys_are_sorted_for_stable_diffs() {
+    fn environment_values_and_secret_keys_keep_file_order() {
         let input = br#"{"z":"last","a":"first","y-secret":null,"b-secret":null}"#;
         let encode_dev = |bytes: &[u8]| {
             let env = parse_variables(bytes).unwrap();
-            encode(&shared_map(&env.values, &env.secrets)).unwrap()
+            encode(&shared_map(&env.values, &env.secrets, &env.order)).unwrap()
         };
         let bytes = encode_dev(input);
         let json = std::str::from_utf8(&bytes).unwrap();
-        assert!(json.find("\"a\"").unwrap() < json.find("\"z\"").unwrap());
-        assert!(json.find("b-secret").unwrap() < json.find("y-secret").unwrap());
+        assert!(json.find("\"z\"").unwrap() < json.find("\"a\"").unwrap());
+        assert!(json.find("y-secret").unwrap() < json.find("b-secret").unwrap());
         assert_eq!(encode_dev(&bytes), bytes);
     }
 

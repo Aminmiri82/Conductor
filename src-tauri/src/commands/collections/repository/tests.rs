@@ -1656,7 +1656,15 @@ fn link_and_unlink_keep_one_collection_and_its_effective_values_even_offline() {
     assert!(collection.credential_keys.contains("accessToken"));
     collection.shared_keys.insert("accessToken".into());
     collection.confirmed_credentials = true;
-    let opened = connect_inner(&mut db, &root.0, true, Some((&id, &preview)), Some(&id)).unwrap();
+    let opened = connect_inner(
+        &mut db,
+        &root.0,
+        true,
+        Some((&id, &preview)),
+        Some(&id),
+        None,
+    )
+    .unwrap();
     assert_eq!(opened.collection_id, id);
     assert_eq!(opened.collections.len(), 1);
     let dir = root.0.join(".conductor");
@@ -2031,6 +2039,7 @@ fn repository_transition_maps_same_named_environments_through_link_copy_and_unli
             true,
             Some((&source, &preview)),
             reuse.then_some(source.as_str()),
+            None,
         )
         .unwrap();
         let environments = read_environments(&db).unwrap();
@@ -2208,4 +2217,37 @@ fn targeted_refresh_clears_the_cached_badge_after_a_rename() {
             .using_cache
     );
     assert_eq!(delta.changed_requests[0].request_id, req.id);
+}
+
+#[test]
+fn adopting_existing_repository_replaces_only_the_selected_collection() {
+    let root = Scratch::new();
+    let mut other = test_connection();
+    let repo = connect(&mut other, &root.0, true, None).unwrap();
+    add(&mut other, &repo.collection_id, "Repository request", None);
+    let mut db = test_connection();
+    let id = fixtures::collection(&db);
+    fixtures::request(&mut db, &id, None);
+    let old = fixtures::environment(&db, &id);
+    let manifest = read_manifest(&root.0, None).unwrap().entity.id().to_owned();
+    assert!(connect_inner(&mut db, &root.0, false, None, Some(&id), Some("wrong")).is_err());
+    assert_eq!(
+        crate::commands::variables::read_environments(&db)
+            .unwrap()
+            .len(),
+        1
+    );
+    let opened = connect_inner(&mut db, &root.0, false, None, Some(&id), Some(&manifest)).unwrap();
+    assert_eq!(opened.collection_id, id);
+    assert_eq!(opened.collections.len(), 1);
+    assert_eq!(opened.collections[0].name, repo.collections[0].name);
+    assert_eq!(opened.tree.len(), 1);
+    assert_eq!(opened.tree[0].name, "Repository request");
+    assert!(!db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM environments WHERE id=?)",
+            [old],
+            |row| row.get::<_, bool>(0)
+        )
+        .unwrap());
 }

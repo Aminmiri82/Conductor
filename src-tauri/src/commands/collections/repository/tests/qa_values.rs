@@ -697,8 +697,8 @@ fn flat_files_pair_by_stem_and_local_only_files_are_private() {
     };
     let vars = read_variables(&db, &scope).unwrap();
     assert_eq!(vars[0].value, "localhost");
-    assert_eq!(vars[1].value, "east");
-    assert_eq!(vars[2].required_secret, Some(true));
+    assert_eq!(vars[1].required_secret, Some(true));
+    assert_eq!(vars[2].value, "east");
     let local: serde_json::Value =
         serde_json::from_slice(&fs::read(dir.join("local.local.json")).unwrap()).unwrap();
     assert_eq!(local, serde_json::json!({"region":"east","token":""}));
@@ -971,5 +971,56 @@ fn local_null_blocks_a_public_default_and_can_be_reset_in_both_scopes() {
                 .as_deref(),
             Some("team")
         );
+    }
+}
+
+#[test]
+fn new_private_keys_append_null_in_file_order_in_both_shared_scopes() {
+    let root = Scratch::new();
+    let mut db = test_connection();
+    let id = connect(&mut db, &root.0, true, None).unwrap().collection_id;
+    let environment_id = add_environment(&mut db, &id, "jkl");
+    for (scope, path) in [
+        (
+            VariableTarget::Environment { environment_id },
+            "variables/environments/jkl.json",
+        ),
+        (
+            VariableTarget::Collection { collection_id: id },
+            values::COLLECTION,
+        ),
+    ] {
+        let file = root.0.join(".conductor").join(path);
+        fs::write(&file, br#"{"z":"default","b":null}"#).unwrap();
+        refresh_all(&mut db).unwrap();
+        let change = VariableChange {
+            target: scope.clone(),
+            baseline: Some(vec![]),
+            deletes: vec![],
+            upserts: vec![crate::commands::models::VariableEntry {
+                key: "apiUrl".into(),
+                value: "private-url".into(),
+                enabled: true,
+                sensitive: false,
+                origin: None,
+                presentation: None,
+                required_secret: None,
+            }],
+        };
+        let target = values::target(&db, &scope).unwrap().unwrap();
+        values::edit(&db, &[(target, &change)]).unwrap();
+        assert_eq!(
+            fs::read(&file).unwrap(),
+            br#"{"z":"default","b":null,"apiUrl":null}"#
+        );
+        for _ in 0..2 {
+            let rows = read_variables(&db, &scope).unwrap();
+            assert_eq!(
+                rows.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(),
+                ["z", "b", "apiUrl"]
+            );
+            assert_eq!(rows[2].value, "private-url");
+            refresh_all(&mut db).unwrap();
+        }
     }
 }

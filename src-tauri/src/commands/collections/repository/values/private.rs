@@ -43,8 +43,7 @@ pub(in super::super) fn cache(
             connection,
             cid,
             &scope,
-            &BTreeMap::new(),
-            &BTreeSet::new(),
+            (&BTreeMap::new(), &BTreeSet::new(), &[]),
             Some(&entries.0),
             None,
         )?;
@@ -183,7 +182,8 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
                 }
                 check_private(root, &[file])?;
                 let mut remaining = entries.clone();
-                if !remaining.keys().eq(keys.iter()) {
+                if remaining.len() != keys.len() || !remaining.keys().all(|key| keys.contains(key))
+                {
                     return Err(input("Variable names changed. Review them again."));
                 }
                 for (key, value) in &values {
@@ -194,7 +194,7 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
                             "The value for {key:?} changed. Review it again."
                         )));
                     }
-                    remaining.remove(key);
+                    remaining.shift_remove(key);
                 }
                 // Shared nulls carry the requirement. Drop redundant flags left
                 // by earlier versions when the environment was private.
@@ -204,7 +204,12 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
                 }
                 let secrets = remaining.keys().cloned().collect();
                 format::validate_shared(&values, &secrets)?;
-                let encoded = format::encode(&format::shared_map(&values, &secrets))?;
+                let encoded = format::encode(
+                    &entries
+                        .keys()
+                        .map(|key| (key, values.get(key)))
+                        .collect::<indexmap::IndexMap<_, _>>(),
+                )?;
                 let shared = format!("{ENVIRONMENTS}/{stem}.json");
                 if format::read(root, file)?.as_deref() != Some(&bytes) {
                     return Err(input("Local values changed. Review them again."));
@@ -229,25 +234,37 @@ pub(crate) fn apply(connection: &mut Connection, action: Action) -> Result<Strin
         let stem = environment_stem(&path);
         let local = local_path(Some(stem));
         let (prior, overrides) = read_file(root, &local)?;
-        let mut entries: Entries = env
-            .values
-            .into_iter()
-            .map(|(key, value)| (key, LocalValue::Plain(value)))
-            .collect();
-        entries.extend(overrides.clone());
-        for key in env.secrets {
-            let (value, enabled, _) = entries
-                .get(&key)
-                .map(LocalValue::fields)
-                .unwrap_or(("", true, true));
-            entries.insert(key, LocalValue::standalone(value, enabled));
+        let mut entries = Entries::new();
+        for key in env.order {
+            let value = if let Some(default) = env.values.get(&key) {
+                overrides
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or_else(|| LocalValue::Plain(default.clone()))
+            } else {
+                let (value, enabled, _) = overrides
+                    .get(&key)
+                    .map(LocalValue::fields)
+                    .unwrap_or(("", true, true));
+                LocalValue::standalone(value, enabled)
+            };
+            entries.insert(key, value);
+        }
+        for (key, value) in overrides {
+            entries.entry(key).or_insert(value);
         }
         match action {
             Action::Copy { name, .. } => create(root, &name, entries)?,
             Action::Move { .. } => {
                 check_private(root, &[&local])?;
                 // Until the shared file is removed this is a recoverable override.
-                write_file(root, &local, prior.as_deref(), &overrides, &entries)?;
+                format::replace(
+                    root,
+                    &local,
+                    prior.as_deref(),
+                    Some(&format::encode(&entries)?),
+                )?;
+                format::sync_directories(root, [local.as_str()])?;
                 format::replace(root, &path, Some(&bytes), None)?;
                 format::sync_directories(root, [path.as_str()])?;
                 local

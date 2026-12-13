@@ -42,6 +42,10 @@ pub struct RepositoryPublishScope {
 pub enum RepositoryOpen {
     Open,
     Create,
+    Adopt {
+        source: String,
+        manifest: String,
+    },
     Link {
         source: String,
         preview: Vec<RepositoryPublishScope>,

@@ -9,10 +9,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	getWorkspaceState: (key: string) => __TAURI_INVOKE<FrontendJson | null>("get_workspace_state", { key }),
 	setWorkspaceState: (key: string, value: FrontendJson) => __TAURI_INVOKE<null>("set_workspace_state", { key, value }),
-	/**
-	 *  Linked edits replace one .local.json file per scope. Other scopes use the
-	 *  SQLite transaction.
-	 */
+	/**  Linked edits keep values local and declare new keys in shared scopes. */
 	applyVariableChanges: (changes: VariableChange[]) => __TAURI_INVOKE<boolean>("apply_variable_changes", { changes }),
 	/**
 	 *  Creates an empty collection, so a new user can start without a Postman file.
@@ -55,7 +52,7 @@ export const commands = {
 	 *  for the perf harness and agents, which seed data from a known path.
 	 */
 	importPostmanCollection: (path: string) => __TAURI_INVOKE<ImportedCollection>("import_postman_collection", { path }),
-	inspectRepository: (root: string) => __TAURI_INVOKE<boolean>("inspect_repository", { root }),
+	inspectRepository: (root: string) => __TAURI_INVOKE<[string, string] | null>("inspect_repository", { root }),
 	openRepository: (root: string, action: RepositoryOpen) => __TAURI_INVOKE<ImportedCollection>("open_repository", { root, action }),
 	previewRepositoryPublish: (sourceCollectionId: string) => __TAURI_INVOKE<RepositoryPublishScope[]>("preview_repository_publish", { sourceCollectionId }),
 	previewVariableShare: (target: VariableTarget, key: string) => __TAURI_INVOKE<SharePreview>("preview_variable_share", { target, key }),
@@ -324,7 +321,7 @@ export type RepositoryLink = {
 	issue: string | null,
 };
 
-export type RepositoryOpen = { kind: "open" } | { kind: "create" } | { kind: "link"; source: string; preview: RepositoryPublishScope[] } | { kind: "copy"; source: string; preview: RepositoryPublishScope[] };
+export type RepositoryOpen = { kind: "open" } | { kind: "create" } | { kind: "adopt"; source: string; manifest: string } | { kind: "link"; source: string; preview: RepositoryPublishScope[] } | { kind: "copy"; source: string; preview: RepositoryPublishScope[] };
 
 export type RepositoryPublishScope = {
 	environmentId: string | null,

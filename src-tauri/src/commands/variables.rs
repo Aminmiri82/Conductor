@@ -507,7 +507,7 @@ fn read_selected_variables(
         ""
     };
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT key,current_value,enabled,sensitive FROM {source}{filter} ORDER BY key"
+        "SELECT key,current_value,enabled,sensitive FROM {source}{filter} ORDER BY rowid"
     ))?;
     let read = |row: &rusqlite::Row<'_>| {
         Ok(VariableEntry {
@@ -576,8 +576,7 @@ pub fn save_shared_variable(
     })?)
 }
 
-/// Linked edits replace one .local.json file per scope. Other scopes use the
-/// SQLite transaction.
+/// Linked edits keep values local and declare new keys in shared scopes.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn apply_variable_changes(

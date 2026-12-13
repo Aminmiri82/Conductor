@@ -593,10 +593,7 @@ function useRequestVariableNames(requestId: string): string[] {
 
   // Joined into one string so an unchanged set keeps the same array.
   const joined = useMemo(
-    () =>
-      [...new Set([...lineNames, ...bodyNames, ...scriptNames])]
-        .sort((a, b) => a.localeCompare(b))
-        .join("\0"),
+    () => [...new Set([...lineNames, ...bodyNames, ...scriptNames])].join("\0"),
     [lineNames, bodyNames, scriptNames],
   );
   return useMemo(() => (joined ? joined.split("\0") : []), [joined]);

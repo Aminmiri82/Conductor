@@ -30,9 +30,11 @@ impl Entity {
         match self {
             Self::Manifest(item) => format::encode(item),
             Self::Request(item) => format::encode(item),
-            Self::Environment(item) => {
-                format::encode(&format::shared_map(&item.values, &item.secrets))
-            }
+            Self::Environment(item) => format::encode(&format::shared_map(
+                &item.values,
+                &item.secrets,
+                &item.order,
+            )),
         }
     }
 
@@ -422,6 +424,7 @@ pub(super) fn project(
         folders: Vec::new(),
         values: shared.values,
         secrets: shared.secrets,
+        order: shared.order,
     };
 
     let mut files = Files::new();
@@ -508,6 +511,7 @@ pub(super) fn project(
             name: row.get(1)?,
             values: shared.values,
             secrets: shared.secrets,
+            order: shared.order,
         };
         format::validate_environment(&environment)?;
         let path = if let Some(path) = row.get::<_, Option<String>>(2)? {

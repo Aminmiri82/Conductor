@@ -301,18 +301,19 @@ export function VariablesPane({
     };
   }, [flush, repositoryVersion, target]);
 
-  function edit(rows: VariableEntry[], when: "typing" | "now") {
+  function edit(rows: VariableEntry[], when: "typing" | "now" | "blur") {
     setVariables(rows);
     if (!session.current) return;
     session.current.rows = rows;
     if (when === "now") void flush();
-    else session.current.autosaver.schedule();
+    else if (when === "typing") session.current.autosaver.schedule();
+    else session.current.autosaver.cancel();
   }
 
   function updateVariable(
     index: number,
     patch: Partial<VariableEntry>,
-    when: "typing" | "now",
+    when: "typing" | "now" | "blur",
   ) {
     const rows = session.current?.rows ?? variables;
     edit(
@@ -713,7 +714,11 @@ export function VariablesPane({
                 }
                 readOnly={variable.presentation?.fixedKey}
                 onChange={(event) =>
-                  updateVariable(index, { key: event.target.value }, "typing")
+                  updateVariable(
+                    index,
+                    { key: event.target.value },
+                    repositoryBacked ? "blur" : "typing",
+                  )
                 }
               />
               <div className="min-w-0">
